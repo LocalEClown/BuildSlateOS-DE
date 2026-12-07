@@ -1,0 +1,6 @@
+{
+  "name": "Remix Couch Launcher To linux",
+  "description": "Native 10-foot Linux Wayland/X11 Desktop Environment with Desktop Control Center, Window Overview, Lock Screen, Notification Center, and controller-native game and app shell.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

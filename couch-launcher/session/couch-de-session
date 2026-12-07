@@ -1,0 +1,235 @@
+#!/usr/bin/env bash
+# Couch DE — Native Linux Desktop Environment Session Entrypoint
+# Invoked by SDDM / GDM / LightDM / Greetd via /usr/share/wayland-sessions/couch-de.desktop
+# or /usr/share/xsessions/couch-de-x11.desktop, or directly from a TTY.
+set -euo pipefail
+
+MODE="wayland"
+COMPOSITOR_OVERRIDE=""
+for arg in "$@"; do
+  case "$arg" in
+    --x11) MODE="x11" ;;
+    --wayland) MODE="wayland" ;;
+    --compositor=*) COMPOSITOR_OVERRIDE="${arg#*=}" ;;
+  esac
+done
+
+export XDG_CURRENT_DESKTOP="CouchDE"
+export XDG_SESSION_DESKTOP="couch-de"
+export DESKTOP_SESSION="couch-de"
+export COUCH_DE_SESSION="1"
+export COUCH_DE_VERSION="0.6.0"
+
+if [[ "$MODE" == "wayland" ]]; then
+  export XDG_SESSION_TYPE="wayland"
+  export MOZ_ENABLE_WAYLAND="1"
+  export QT_QPA_PLATFORM="wayland;xcb"
+  export GDK_BACKEND="wayland,x11"
+  export SDL_VIDEODRIVER="wayland,x11"
+  export ELECTRON_OZONE_PLATFORM_HINT="auto"
+else
+  export XDG_SESSION_TYPE="x11"
+  export QT_QPA_PLATFORM="xcb"
+  export GDK_BACKEND="x11"
+fi
+
+# Locate Couch DE installation
+APP_DIR=""
+for candidate in \
+  "${COUCH_DE_HOME:-}" \
+  "/opt/couch-de" \
+  "$HOME/.local/share/couch-launcher" \
+  "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; do
+  if [[ -n "$candidate" && -f "$candidate/launcher.py" ]]; then
+    APP_DIR="$candidate"
+    break
+  fi
+done
+
+if [[ -z "$APP_DIR" ]]; then
+  echo "Couch DE Error: launcher.py not found in /opt/couch-de or ~/.local/share/couch-launcher" >&2
+  exit 1
+fi
+
+CONFIG_ROOT="${XDG_CONFIG_HOME:-$HOME/.config}/custom-launcher"
+DE_CONF="$CONFIG_ROOT/de-session.conf"
+LABWC_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/couch-de/labwc"
+mkdir -p "$CONFIG_ROOT" "$LABWC_DIR"
+
+# Load user DE session preferences if present
+PREFERRED_COMPOSITOR="auto"
+PREFERRED_SHELL="auto"
+GAMESCOPE_WIDTH="1920"
+GAMESCOPE_HEIGHT="1080"
+GAMESCOPE_HZ="60"
+GAMESCOPE_HDR="0"
+if [[ -f "$DE_CONF" ]]; then
+  while IFS='=' read -r k v; do
+    case "$k" in
+      compositor) PREFERRED_COMPOSITOR="$v" ;;
+      shell) PREFERRED_SHELL="$v" ;;
+      gamescope_width) GAMESCOPE_WIDTH="$v" ;;
+      gamescope_height) GAMESCOPE_HEIGHT="$v" ;;
+      gamescope_hz) GAMESCOPE_HZ="$v" ;;
+      gamescope_hdr) GAMESCOPE_HDR="$v" ;;
+    esac
+  done < "$DE_CONF"
+fi
+if [[ -n "$COMPOSITOR_OVERRIDE" ]]; then
+  PREFERRED_COMPOSITOR="$COMPOSITOR_OVERRIDE"
+fi
+
+# Propagate session environment to systemd user services & D-Bus
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+  dbus-update-activation-environment --systemd \
+    DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP \
+    XDG_SESSION_TYPE DESKTOP_SESSION COUCH_DE_SESSION QT_QPA_PLATFORM 2>/dev/null || true
+fi
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl --user import-environment \
+    DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP \
+    XDG_SESSION_TYPE DESKTOP_SESSION COUCH_DE_SESSION 2>/dev/null || true
+fi
+
+# Start essential Linux desktop daemons cleanly in background
+start_bg() {
+  if command -v "$1" >/dev/null 2>&1; then
+    if ! pgrep -u "$USER" -x "$(basename "$1")" >/dev/null 2>&1; then
+      "$@" >/dev/null 2>&1 &
+    fi
+  fi
+}
+
+# Audio (PipeWire / WirePlumber)
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl --user start pipewire.socket pipewire-pulse.socket wireplumber.service 2>/dev/null || true
+fi
+
+# Polkit authentication agent (allows Flatpak/OS elevation dialogs natively)
+for polkit in \
+  /usr/libexec/polkit-kde-authentication-agent-1 \
+  /usr/lib/polkit-kde-authentication-agent-1 \
+  /usr/libexec/lxqt-policykit-agent \
+  /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 \
+  /usr/libexec/polkit-gnome-authentication-agent-1; do
+  if [[ -x "$polkit" ]]; then
+    start_bg "$polkit"
+    break
+  fi
+done
+
+# Removable drive automounting & controller virtual input daemon
+start_bg udiskie --smart-tray --automount
+start_bg ydotoold
+
+# XDG Desktop Portal for Flatpaks & native apps
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl --user restart xdg-desktop-portal.service 2>/dev/null || true
+fi
+
+export COUCH_DE_SHELL_BACKEND="$PREFERRED_SHELL"
+SHELL_CMD="python3 \"$APP_DIR/launcher.py\" --session"
+
+# Generate default labwc configuration for Couch DE if missing
+if [[ ! -f "$LABWC_DIR/rc.xml" ]]; then
+  cat > "$LABWC_DIR/rc.xml" <<'EOF'
+<?xml version="1.0"?>
+<labwc_config>
+  <core>
+    <decoration>server</decoration>
+    <gap>0</gap>
+    <adaptiveSync>yes</adaptiveSync>
+    <allowTearing>yes</allowTearing>
+  </core>
+  <theme>
+    <name>CouchDE</name>
+    <cornerRadius>10</cornerRadius>
+  </theme>
+  <keyboard>
+    <default />
+    <keybind key="A-Tab">
+      <action name="NextWindow" />
+    </keybind>
+    <keybind key="A-F4">
+      <action name="Close" />
+    </keybind>
+    <keybind key="W-Left">
+      <action name="SnapToEdge" direction="left" />
+    </keybind>
+    <keybind key="W-Right">
+      <action name="SnapToEdge" direction="right" />
+    </keybind>
+    <keybind key="W-Up">
+      <action name="ToggleMaximize" />
+    </keybind>
+  </keyboard>
+  <windowRules>
+    <windowRule identifier="couch-de-shell">
+      <action name="SetDecorations" decorations="none" />
+      <action name="Maximize" />
+    </windowRule>
+    <windowRule identifier="org.couchde.shell">
+      <action name="SetDecorations" decorations="none" />
+      <action name="Maximize" />
+    </windowRule>
+  </windowRules>
+</labwc_config>
+EOF
+fi
+
+pick_compositor() {
+  if [[ "$MODE" == "x11" ]]; then
+    if command -v openbox >/dev/null 2>&1; then
+      echo "openbox"
+      return
+    fi
+    echo "direct-x11"
+    return
+  fi
+  if [[ "$PREFERRED_COMPOSITOR" != "auto" ]] && command -v "$PREFERRED_COMPOSITOR" >/dev/null 2>&1; then
+    echo "$PREFERRED_COMPOSITOR"
+    return
+  fi
+  for comp in labwc gamescope cage kwin_wayland openbox; do
+    if command -v "$comp" >/dev/null 2>&1; then
+      echo "$comp"
+      return
+    fi
+  done
+  echo "none"
+}
+
+COMP="$(pick_compositor)"
+export COUCH_DE_COMPOSITOR="$COMP"
+
+case "$COMP" in
+  labwc)
+    exec labwc -C "$LABWC_DIR" -s "$SHELL_CMD"
+    ;;
+  gamescope)
+    GS_ARGS=(-W "$GAMESCOPE_WIDTH" -H "$GAMESCOPE_HEIGHT" -r "$GAMESCOPE_HZ" -f -e)
+    if [[ "$GAMESCOPE_HDR" == "1" ]]; then
+      GS_ARGS+=(--hdr-enabled)
+    fi
+    exec gamescope "${GS_ARGS[@]}" -- python3 "$APP_DIR/launcher.py" --session
+    ;;
+  cage)
+    exec cage -s -- python3 "$APP_DIR/launcher.py" --session
+    ;;
+  kwin_wayland)
+    exec kwin_wayland --xwayland --exit-with-session="$SHELL_CMD"
+    ;;
+  openbox)
+    openbox --sm-disable &
+    OB_PID=$!
+    python3 "$APP_DIR/launcher.py" --session
+    kill "$OB_PID" 2>/dev/null || true
+    ;;
+  direct-x11)
+    exec python3 "$APP_DIR/launcher.py" --session
+    ;;
+  *)
+    echo "Couch DE Error: No supported compositor found (install labwc, gamescope, cage, or openbox)." >&2
+    exit 1
+    ;;
+esac

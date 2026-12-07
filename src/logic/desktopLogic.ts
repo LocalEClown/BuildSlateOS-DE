@@ -1,0 +1,253 @@
+export type CompositorChoice = 'auto' | 'labwc' | 'gamescope' | 'cage' | 'openbox';
+export type ShellBackendChoice = 'auto' | 'webkitgtk' | 'qtwebengine' | 'chromium' | 'firefox';
+export type PowerProfileId = 'power-saver' | 'balanced' | 'performance';
+
+export type DesktopPowerAction =
+  | 'lock'
+  | 'suspend'
+  | 'logout'
+  | 'switch_session'
+  | 'restart_shell'
+  | 'minimize'
+  | 'exit_launcher'
+  | 'hibernate'
+  | 'reboot'
+  | 'shutdown';
+
+export interface DisplayModeConfig {
+  output: string;
+  resolution: string;
+  refreshHz: number;
+  scale: number;
+  vrr: boolean;
+  hdr: boolean;
+  nightLightTemp: number;
+  brightness: number;
+}
+
+export interface DesktopNotification {
+  id: string;
+  app: string;
+  title: string;
+  body: string;
+  urgency: 'low' | 'normal' | 'critical';
+  timestamp: number;
+  read: boolean;
+}
+
+export interface DesktopWindowItem {
+  id: string;
+  title: string;
+  appId: string;
+  pid: number;
+  workspace: number;
+  focused: boolean;
+  minimized: boolean;
+  tile: 'none' | 'left' | 'right' | 'maximized' | 'fullscreen';
+}
+
+const VALID_COMPOSITORS: ReadonlyArray<CompositorChoice> = ['auto', 'labwc', 'gamescope', 'cage', 'openbox'];
+const VALID_SHELLS: ReadonlyArray<ShellBackendChoice> = ['auto', 'webkitgtk', 'qtwebengine', 'chromium', 'firefox'];
+const VALID_PROFILES: ReadonlyArray<PowerProfileId> = ['power-saver', 'balanced', 'performance'];
+
+export function normalizeCompositorChoice(val: unknown): CompositorChoice {
+  const s = String(val || 'auto').trim().toLowerCase() as CompositorChoice;
+  return VALID_COMPOSITORS.includes(s) ? s : 'auto';
+}
+
+export function normalizeShellBackendChoice(val: unknown): ShellBackendChoice {
+  const s = String(val || 'auto').trim().toLowerCase() as ShellBackendChoice;
+  return VALID_SHELLS.includes(s) ? s : 'auto';
+}
+
+export function normalizePowerProfile(val: unknown): PowerProfileId {
+  const s = String(val || 'balanced').trim().toLowerCase() as PowerProfileId;
+  return VALID_PROFILES.includes(s) ? s : 'balanced';
+}
+
+export function resolveActiveCompositor(
+  preferred: CompositorChoice,
+  availableBinaries: ReadonlyArray<string>,
+  sessionType: 'wayland' | 'x11' = 'wayland',
+): { compositor: 'labwc' | 'gamescope' | 'cage' | 'openbox' | null; protocol: 'wayland' | 'x11' } {
+  const avail = new Set(availableBinaries.map((b) => String(b || '').trim().toLowerCase()));
+  if (sessionType === 'x11') {
+    return avail.has('openbox') ? { compositor: 'openbox', protocol: 'x11' } : { compositor: null, protocol: 'x11' };
+  }
+  if (preferred !== 'auto') {
+    if (preferred === 'openbox' && avail.has('openbox')) {
+      return { compositor: 'openbox', protocol: 'x11' };
+    }
+    if (avail.has(preferred)) {
+      return { compositor: preferred, protocol: preferred === 'openbox' ? 'x11' : 'wayland' };
+    }
+  }
+  const order: Array<'labwc' | 'gamescope' | 'cage' | 'openbox'> = ['labwc', 'gamescope', 'cage', 'openbox'];
+  for (const cand of order) {
+    if (avail.has(cand)) {
+      return { compositor: cand, protocol: cand === 'openbox' ? 'x11' : 'wayland' };
+    }
+  }
+  return { compositor: null, protocol: 'wayland' };
+}
+
+export function buildWaylandSessionDesktopEntry(execPath = '/usr/local/bin/couch-de-session'): string {
+  const safeExec = execPath.replace(/[\r\n]/g, '').trim() || '/usr/local/bin/couch-de-session';
+  return [
+    '[Desktop Entry]',
+    'Name=Couch DE (Wayland)',
+    'Comment=Native 10-foot Linux gaming & living-room desktop environment',
+    `Exec=${safeExec} --wayland`,
+    `TryExec=${safeExec}`,
+    'Type=Application',
+    'DesktopNames=CouchDE;wlroots',
+    'Keywords=couch;gaming;wayland;desktop;',
+    '',
+  ].join('\n');
+}
+
+export function buildX11SessionDesktopEntry(execPath = '/usr/local/bin/couch-de-session'): string {
+  const safeExec = execPath.replace(/[\r\n]/g, '').trim() || '/usr/local/bin/couch-de-session';
+  return [
+    '[Desktop Entry]',
+    'Name=Couch DE (X11 Fallback)',
+    'Comment=Native 10-foot Linux desktop environment over X11/Openbox',
+    `Exec=${safeExec} --x11`,
+    `TryExec=${safeExec}`,
+    'Type=Application',
+    'DesktopNames=CouchDE',
+    '',
+  ].join('\n');
+}
+
+export function isValidDisplayOutputName(output: string): boolean {
+  return /^[A-Za-z0-9._-]{1,32}$/.test(String(output || '').trim());
+}
+
+export function isValidResolutionString(res: string): boolean {
+  const m = String(res || '').trim().match(/^(\d{3,4})x(\d{3,4})$/);
+  if (!m) return false;
+  const w = Number(m[1]);
+  const h = Number(m[2]);
+  return w >= 640 && w <= 7680 && h >= 480 && h <= 4320;
+}
+
+export function buildWlrRandrArgs(cfg: Pick<DisplayModeConfig, 'output' | 'resolution' | 'refreshHz' | 'scale' | 'vrr'>): string[] | null {
+  const output = String(cfg.output || '').trim();
+  const resolution = String(cfg.resolution || '').trim();
+  if (!isValidDisplayOutputName(output) || !isValidResolutionString(resolution)) {
+    return null;
+  }
+  const hz = Math.max(24, Math.min(360, Math.round(Number(cfg.refreshHz) || 60)));
+  const scale = Math.max(0.5, Math.min(3.0, Number(cfg.scale) || 1.0));
+  const args = [
+    '--output',
+    output,
+    '--mode',
+    `${resolution}@${hz}Hz`,
+    '--scale',
+    scale.toFixed(2).replace(/\.00$/, ''),
+    '--adaptive-sync',
+    cfg.vrr ? 'enabled' : 'disabled',
+  ];
+  return args;
+}
+
+export function isValidBluetoothMac(mac: string): boolean {
+  return /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test(String(mac || '').trim());
+}
+
+export function sanitizeWifiSsid(ssid: string): string {
+  const clean = String(ssid || '').replace(/[\r\n\0]/g, '').trim();
+  return clean.slice(0, 64);
+}
+
+export function normalizeDesktopPowerAction(raw: unknown): DesktopPowerAction | null {
+  const key = String(raw || '').trim().toLowerCase();
+  const map: Record<string, DesktopPowerAction> = {
+    lock: 'lock',
+    lock_screen: 'lock',
+    suspend: 'suspend',
+    sleep: 'suspend',
+    logout: 'logout',
+    log_out: 'logout',
+    switch_session: 'switch_session',
+    switch_desktop: 'switch_session',
+    restart: 'restart_shell',
+    restart_launcher: 'restart_shell',
+    restart_shell: 'restart_shell',
+    minimize: 'minimize',
+    minimize_launcher: 'minimize',
+    exit: 'exit_launcher',
+    exit_launcher: 'exit_launcher',
+    quit: 'exit_launcher',
+    hibernate: 'hibernate',
+    reboot: 'reboot',
+    shutdown: 'shutdown',
+  };
+  return map[key] || null;
+}
+
+export function powerActionRequiresConfirmation(action: DesktopPowerAction): boolean {
+  return action === 'logout' || action === 'switch_session' || action === 'hibernate' || action === 'reboot' || action === 'shutdown';
+}
+
+export function pushDesktopNotification(
+  list: ReadonlyArray<DesktopNotification>,
+  input: Omit<DesktopNotification, 'id' | 'timestamp' | 'read'> & { id?: string; timestamp?: number },
+  dndEnabled = false,
+  maxItems = 30,
+): { list: DesktopNotification[]; shouldPopToast: boolean; created: DesktopNotification } {
+  const created: DesktopNotification = {
+    id: input.id || `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    app: String(input.app || 'Couch DE').slice(0, 48),
+    title: String(input.title || 'Notification').slice(0, 120),
+    body: String(input.body || '').slice(0, 320),
+    urgency: input.urgency === 'critical' || input.urgency === 'low' ? input.urgency : 'normal',
+    timestamp: typeof input.timestamp === 'number' ? input.timestamp : Date.now(),
+    read: false,
+  };
+  const next = [created, ...list.filter((n) => n.id !== created.id)].slice(0, Math.max(1, maxItems));
+  const shouldPopToast = !dndEnabled || created.urgency === 'critical';
+  return { list: next, shouldPopToast, created };
+}
+
+export function applyDesktopWindowAction(
+  windows: ReadonlyArray<DesktopWindowItem>,
+  id: string,
+  action: 'focus' | 'tile_left' | 'tile_right' | 'maximize' | 'fullscreen' | 'minimize' | 'close',
+): DesktopWindowItem[] {
+  if (action === 'close') {
+    return windows.filter((w) => w.id !== id);
+  }
+  return windows.map((w) => {
+    if (w.id !== id) {
+      return action === 'minimize' ? w : { ...w, focused: false };
+    }
+    if (action === 'focus') {
+      return { ...w, focused: true, minimized: false };
+    }
+    if (action === 'minimize') {
+      return { ...w, focused: false, minimized: true };
+    }
+    if (action === 'tile_left') {
+      return { ...w, focused: true, minimized: false, tile: 'left' };
+    }
+    if (action === 'tile_right') {
+      return { ...w, focused: true, minimized: false, tile: 'right' };
+    }
+    if (action === 'maximize') {
+      return { ...w, focused: true, minimized: false, tile: w.tile === 'maximized' ? 'none' : 'maximized' };
+    }
+    if (action === 'fullscreen') {
+      return { ...w, focused: true, minimized: false, tile: w.tile === 'fullscreen' ? 'none' : 'fullscreen' };
+    }
+    return w;
+  });
+}
+
+export function verifyLockPin(savedPin: string, candidatePin: string): boolean {
+  const expected = String(savedPin || '').trim();
+  if (!expected) return true;
+  return expected === String(candidatePin || '').trim();
+}

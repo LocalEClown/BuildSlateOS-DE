@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Couch DE (Wayland)
+Comment=Native 10-foot Linux gaming & living-room desktop environment
+Exec=/usr/local/bin/couch-de-session --wayland
+TryExec=/usr/local/bin/couch-de-session
+Type=Application
+DesktopNames=CouchDE;wlroots
+Keywords=couch;gaming;wayland;desktop;
