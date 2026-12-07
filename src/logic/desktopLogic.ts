@@ -1,4 +1,4 @@
-export type CompositorChoice = 'auto' | 'labwc' | 'gamescope' | 'cage' | 'openbox';
+export type CompositorChoice = 'auto' | 'labwc' | 'kwin_wayland' | 'gamescope' | 'cage' | 'openbox';
 export type ShellBackendChoice = 'auto' | 'webkitgtk' | 'qtwebengine' | 'chromium' | 'firefox';
 export type PowerProfileId = 'power-saver' | 'balanced' | 'performance';
 
@@ -46,7 +46,7 @@ export interface DesktopWindowItem {
   tile: 'none' | 'left' | 'right' | 'maximized' | 'fullscreen';
 }
 
-const VALID_COMPOSITORS: ReadonlyArray<CompositorChoice> = ['auto', 'labwc', 'gamescope', 'cage', 'openbox'];
+const VALID_COMPOSITORS: ReadonlyArray<CompositorChoice> = ['auto', 'labwc', 'kwin_wayland', 'gamescope', 'cage', 'openbox'];
 const VALID_SHELLS: ReadonlyArray<ShellBackendChoice> = ['auto', 'webkitgtk', 'qtwebengine', 'chromium', 'firefox'];
 const VALID_PROFILES: ReadonlyArray<PowerProfileId> = ['power-saver', 'balanced', 'performance'];
 
@@ -69,7 +69,7 @@ export function resolveActiveCompositor(
   preferred: CompositorChoice,
   availableBinaries: ReadonlyArray<string>,
   sessionType: 'wayland' | 'x11' = 'wayland',
-): { compositor: 'labwc' | 'gamescope' | 'cage' | 'openbox' | null; protocol: 'wayland' | 'x11' } {
+): { compositor: 'labwc' | 'kwin_wayland' | 'gamescope' | 'cage' | 'openbox' | null; protocol: 'wayland' | 'x11' } {
   const avail = new Set(availableBinaries.map((b) => String(b || '').trim().toLowerCase()));
   if (sessionType === 'x11') {
     return avail.has('openbox') ? { compositor: 'openbox', protocol: 'x11' } : { compositor: null, protocol: 'x11' };
@@ -82,7 +82,7 @@ export function resolveActiveCompositor(
       return { compositor: preferred, protocol: preferred === 'openbox' ? 'x11' : 'wayland' };
     }
   }
-  const order: Array<'labwc' | 'gamescope' | 'cage' | 'openbox'> = ['labwc', 'gamescope', 'cage', 'openbox'];
+  const order: Array<'labwc' | 'kwin_wayland' | 'gamescope' | 'cage' | 'openbox'> = ['labwc', 'kwin_wayland', 'gamescope', 'cage', 'openbox'];
   for (const cand of order) {
     if (avail.has(cand)) {
       return { compositor: cand, protocol: cand === 'openbox' ? 'x11' : 'wayland' };
@@ -250,4 +250,33 @@ export function verifyLockPin(savedPin: string, candidatePin: string): boolean {
   const expected = String(savedPin || '').trim();
   if (!expected) return true;
   return expected === String(candidatePin || '').trim();
+}
+
+export function buildCompositorFailoverChain(
+  preferred: CompositorChoice,
+  available: ReadonlyArray<string>,
+  mode: 'wayland' | 'x11' = 'wayland',
+): string[] {
+  const availSet = new Set(available.map((x) => String(x || '').trim().toLowerCase()));
+  if (mode === 'x11') {
+    const x11Order = ['openbox', 'kwin_x11', 'xfwm4'];
+    const found = x11Order.filter((c) => availSet.has(c));
+    return found.length ? found : ['direct-x11'];
+  }
+  const chain: string[] = [];
+  if (preferred !== 'auto' && availSet.has(preferred)) {
+    chain.push(preferred);
+  }
+  for (const c of ['labwc', 'kwin_wayland', 'cage', 'gamescope']) {
+    if (availSet.has(c) && !chain.includes(c)) {
+      chain.push(c);
+    }
+  }
+  return chain;
+}
+
+export function shouldFailoverSessionProcess(exitCode: number, elapsedSeconds: number, thresholdSeconds = 6): boolean {
+  if (exitCode === 42) return true;
+  if (exitCode !== 0 && elapsedSeconds < thresholdSeconds) return true;
+  return false;
 }

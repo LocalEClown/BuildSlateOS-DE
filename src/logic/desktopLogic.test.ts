@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyDesktopWindowAction,
+  buildCompositorFailoverChain,
   buildWaylandSessionDesktopEntry,
   buildWlrRandrArgs,
   buildX11SessionDesktopEntry,
@@ -16,6 +17,7 @@ import {
   pushDesktopNotification,
   resolveActiveCompositor,
   sanitizeWifiSsid,
+  shouldFailoverSessionProcess,
   verifyLockPin,
   type DesktopWindowItem,
 } from './desktopLogic';
@@ -144,4 +146,21 @@ test('normalizers and lock PIN verification handle defaults and edge cases', () 
   assert.equal(verifyLockPin('', ''), true);
   assert.equal(verifyLockPin('2468', '2468'), true);
   assert.equal(verifyLockPin('2468', '1111'), false);
+});
+
+test('Wayland/X11 failover chain and fast-crash recovery prevent SDDM bounce-back loops', () => {
+  assert.deepEqual(
+    buildCompositorFailoverChain('auto', ['gamescope', 'kwin_wayland', 'labwc'], 'wayland'),
+    ['labwc', 'kwin_wayland', 'gamescope'],
+  );
+  assert.deepEqual(
+    buildCompositorFailoverChain('kwin_wayland', ['labwc', 'kwin_wayland'], 'wayland'),
+    ['kwin_wayland', 'labwc'],
+  );
+  assert.deepEqual(buildCompositorFailoverChain('auto', [], 'x11'), ['direct-x11']);
+
+  assert.equal(shouldFailoverSessionProcess(42, 0.2), true);
+  assert.equal(shouldFailoverSessionProcess(139, 1.5), true);
+  assert.equal(shouldFailoverSessionProcess(0, 1.0), false);
+  assert.equal(shouldFailoverSessionProcess(1, 30.0), false);
 });

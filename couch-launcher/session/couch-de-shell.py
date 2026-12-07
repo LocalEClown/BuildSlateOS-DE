@@ -2,43 +2,166 @@
 """
 Couch DE Native Desktop Shell Host (couch-de-shell.py)
 
-Hosts the Couch DE interface as a native, borderless, hardware-accelerated
-Linux desktop shell surface using GTK + WebKitGTK (preferred) or PyQt6 WebEngine,
-eliminating external browser chrome when running as a standalone Linux DE.
-Falls back cleanly with exit code 42 so launcher.py can use Chromium/Firefox kiosk
-if neither WebKitGTK nor PyQt6 WebEngine is installed on the host.
+Hosts the Couch DE interface as a native, borderless Linux desktop shell surface
+supporting:
+  1. GTK 4 + WebKit 6.0 (Fedora 41/42 native default)
+  2. GTK 3 + WebKit2 4.1 / 4.0
+  3. PyQt6 WebEngine
+
+Hardened against Fedora Wayland & X11 crashes:
+  - Disables WebKit DMA-BUF renderer by default (WEBKIT_DISABLE_DMABUF_RENDERER=1)
+    to prevent EGL/GPU crashes and frozen black screens on NVIDIA/AMD Wayland & X11.
+  - Uses HardwareAccelerationPolicy.ON_DEMAND instead of ALWAYS.
+  - Uses init_check() so failed display initialization returns exit code 42 cleanly
+    instead of SIGABRT, letting launcher.py fall back to Chromium/Firefox immediately.
+  - Supports --probe to verify real WebKit/Qt availability before launching.
 """
 import argparse
 import os
 import signal
 import sys
 
+if os.environ.get("COUCH_DE_WEBKIT_DMABUF") != "1":
+    os.environ.setdefault("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
 
-def run_webkitgtk(url: str, title: str, fullscreen: bool) -> int:
+
+def _probe_webkit_gtk4() -> bool:
+    try:
+        import gi
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("WebKit", "6.0")
+        from gi.repository import Gtk, WebKit  # type: ignore  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def _probe_webkit_gtk3() -> bool:
     try:
         import gi
         for ver in ("4.1", "4.0"):
             try:
                 gi.require_version("Gtk", "3.0")
                 gi.require_version("WebKit2", ver)
+                from gi.repository import Gtk, WebKit2  # type: ignore  # noqa: F401
+                return True
+            except Exception:
+                continue
+        return False
+    except Exception:
+        return False
+
+
+def _probe_qtwebengine() -> bool:
+    try:
+        from PyQt6.QtWebEngineWidgets import QWebEngineView  # type: ignore  # noqa: F401
+        from PyQt6.QtWidgets import QApplication  # type: ignore  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def run_webkit_gtk4(url: str, title: str, fullscreen: bool) -> int:
+    try:
+        import gi
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("WebKit", "6.0")
+        from gi.repository import Gdk, GLib, Gtk, WebKit  # type: ignore
+    except Exception as e:
+        print(f"[couch-de-shell] GTK4/WebKit6 unavailable: {e}", file=sys.stderr)
+        return 42
+
+    if not Gtk.init_check():
+        print("[couch-de-shell] GTK4 display init_check() failed", file=sys.stderr)
+        return 42
+
+    app = Gtk.Application(application_id="org.couchde.shell")
+
+    def on_activate(gtk_app):
+        win = Gtk.ApplicationWindow(application=gtk_app, title=title)
+        win.set_decorated(False)
+
+        settings = WebKit.Settings()
+        settings.set_enable_javascript(True)
+        settings.set_enable_webgl(True)
+        settings.set_enable_media_stream(True)
+        settings.set_media_playback_requires_user_gesture(False)
+        settings.set_enable_developer_extras(os.environ.get("COUCH_DE_DEVTOOLS") == "1")
+        try:
+            settings.set_hardware_acceleration_policy(WebKit.HardwareAccelerationPolicy.ON_DEMAND)
+        except Exception:
+            pass
+
+        webview = WebKit.WebView(settings=settings)
+        rgba = Gdk.RGBA()
+        rgba.parse("#0c0e14")
+        try:
+            webview.set_background_color(rgba)
+        except Exception:
+            pass
+
+        def on_crash(wv, reason):
+            print(f"[couch-de-shell] WebKit6 web process terminated ({reason}); reloading...", file=sys.stderr)
+            GLib.timeout_add(300, lambda: (wv.load_uri(url), False)[1])
+
+        try:
+            webview.connect("web-process-terminated", on_crash)
+        except Exception:
+            pass
+
+        webview.load_uri(url)
+        win.set_child(webview)
+        if fullscreen:
+            win.fullscreen()
+        else:
+            win.maximize()
+        win.present()
+
+    app.connect("activate", on_activate)
+    signal.signal(signal.SIGINT, lambda *_: app.quit())
+    signal.signal(signal.SIGTERM, lambda *_: app.quit())
+    return int(app.run([]))
+
+
+def run_webkit_gtk3(url: str, title: str, fullscreen: bool) -> int:
+    try:
+        import gi
+        loaded = False
+        for ver in ("4.1", "4.0"):
+            try:
+                gi.require_version("Gtk", "3.0")
+                gi.require_version("WebKit2", ver)
+                loaded = True
                 break
             except ValueError:
                 continue
-        from gi.repository import Gdk, Gtk, WebKit2  # type: ignore
-    except Exception:
+        if not loaded:
+            return 42
+        from gi.repository import Gdk, GLib, Gtk, WebKit2  # type: ignore
+    except Exception as e:
+        print(f"[couch-de-shell] GTK3/WebKit2 unavailable: {e}", file=sys.stderr)
         return 42
 
-    Gtk.init(sys.argv)
+    ok, _ = Gtk.init_check(sys.argv)
+    if not ok:
+        print("[couch-de-shell] GTK3 display init_check() failed", file=sys.stderr)
+        return 42
+
     win = Gtk.Window(title=title)
     win.set_role("couch-de-shell")
-    win.set_wmclass("couch-de-shell", "CouchDE")
+    try:
+        win.set_wmclass("couch-de-shell", "CouchDE")
+    except Exception:
+        pass
     win.set_decorated(False)
     win.set_app_paintable(True)
 
-    # Dark base background to prevent white flash during compositor startup
     rgba = Gdk.RGBA()
     rgba.parse("#0c0e14")
-    win.override_background_color(Gtk.StateFlags.NORMAL, rgba)
+    try:
+        win.override_background_color(Gtk.StateFlags.NORMAL, rgba)
+    except Exception:
+        pass
 
     settings = WebKit2.Settings()
     settings.set_enable_javascript(True)
@@ -47,12 +170,24 @@ def run_webkitgtk(url: str, title: str, fullscreen: bool) -> int:
     settings.set_enable_media_stream(True)
     settings.set_media_playback_requires_user_gesture(False)
     settings.set_enable_developer_extras(os.environ.get("COUCH_DE_DEVTOOLS") == "1")
-    settings.set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.ALWAYS)
+    try:
+        settings.set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.ON_DEMAND)
+    except Exception:
+        pass
 
     webview = WebKit2.WebView.new_with_settings(settings)
     webview.set_background_color(rgba)
-    webview.load_uri(url)
 
+    def on_crash(wv, reason):
+        print(f"[couch-de-shell] WebKit2 web process terminated ({reason}); reloading...", file=sys.stderr)
+        GLib.timeout_add(300, lambda: (wv.load_uri(url), False)[1])
+
+    try:
+        webview.connect("web-process-terminated", on_crash)
+    except Exception:
+        pass
+
+    webview.load_uri(url)
     win.add(webview)
     win.connect("destroy", Gtk.main_quit)
 
@@ -76,7 +211,8 @@ def run_qtwebengine(url: str, title: str, fullscreen: bool) -> int:
         from PyQt6.QtWebEngineCore import QWebEngineSettings  # type: ignore
         from PyQt6.QtWebEngineWidgets import QWebEngineView  # type: ignore
         from PyQt6.QtWidgets import QApplication  # type: ignore
-    except Exception:
+    except Exception as e:
+        print(f"[couch-de-shell] PyQt6 WebEngine unavailable: {e}", file=sys.stderr)
         return 42
 
     app = QApplication(sys.argv)
@@ -99,20 +235,31 @@ def run_qtwebengine(url: str, title: str, fullscreen: bool) -> int:
     else:
         view.showMaximized()
 
-    return app.exec()
+    return int(app.exec())
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Couch DE Native Desktop Shell Host")
-    ap.add_argument("url", help="Local Couch DE backend URL")
+    ap.add_argument("url", nargs="?", default="http://127.0.0.1:8777/", help="Local Couch DE backend URL")
     ap.add_argument("--title", default="Couch DE")
     ap.add_argument("--backend", default="auto", choices=("auto", "webkitgtk", "qtwebengine"))
     ap.add_argument("--windowed", action="store_true")
+    ap.add_argument("--probe", action="store_true", help="Exit 0 if a supported backend is importable, else 42")
     args = ap.parse_args()
+
+    if args.probe:
+        if args.backend in ("auto", "webkitgtk") and (_probe_webkit_gtk4() or _probe_webkit_gtk3()):
+            return 0
+        if args.backend in ("auto", "qtwebengine") and _probe_qtwebengine():
+            return 0
+        return 42
 
     fullscreen = not args.windowed
     if args.backend in ("auto", "webkitgtk"):
-        rc = run_webkitgtk(args.url, args.title, fullscreen)
+        rc = run_webkit_gtk4(args.url, args.title, fullscreen)
+        if rc != 42:
+            return rc
+        rc = run_webkit_gtk3(args.url, args.title, fullscreen)
         if rc != 42:
             return rc
     if args.backend in ("auto", "qtwebengine"):

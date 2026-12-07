@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
-# Couch DE — Native Linux Desktop Environment Session Entrypoint
+# Couch DE v0.6.1 — Native Linux Desktop Environment Session Entrypoint
 # Invoked by SDDM / GDM / LightDM / Greetd via /usr/share/wayland-sessions/couch-de.desktop
 # or /usr/share/xsessions/couch-de-x11.desktop, or directly from a TTY.
-set -euo pipefail
+#
+# Hardened against Fedora Wayland/X11 session crashes:
+# - Never uses set -e so non-critical helper failures never bounce back to SDDM
+# - Logs full startup diagnostics to ~/.config/custom-launcher/session.log
+# - Launches inner session runner (single unquoted path) inside compositor after WAYLAND_DISPLAY/DISPLAY exists
+# - Auto-falls back across Wayland compositors (labwc -> kwin_wayland -> cage -> gamescope) on fast crash
 
 MODE="wayland"
 COMPOSITOR_OVERRIDE=""
@@ -14,11 +19,50 @@ for arg in "$@"; do
   esac
 done
 
+CONFIG_ROOT="${XDG_CONFIG_HOME:-$HOME/.config}/custom-launcher"
+LABWC_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/couch-de/labwc"
+mkdir -p "$CONFIG_ROOT" "$LABWC_DIR" 2>/dev/null || true
+SESSION_LOG="$CONFIG_ROOT/session.log"
+
+# Keep log bounded (~250 KB)
+if [[ -f "$SESSION_LOG" ]] && [[ "$(wc -c < "$SESSION_LOG" 2>/dev/null || echo 0)" -gt 262144 ]]; then
+  mv -f "$SESSION_LOG" "$SESSION_LOG.old" 2>/dev/null || true
+fi
+
+log_msg() {
+  printf '[%s] [session] %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo now)" "$*" >> "$SESSION_LOG" 2>/dev/null || true
+}
+
+log_msg "=========================================="
+log_msg "Couch DE v0.6.1 session starting (mode=$MODE, user=${USER:-$(id -un)}, vtnr=${XDG_VTNR:-none})"
+
+# Ensure XDG_RUNTIME_DIR is valid (required by Wayland compositors)
+if [[ -z "${XDG_RUNTIME_DIR:-}" ]]; then
+  export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+fi
+if [[ ! -d "$XDG_RUNTIME_DIR" ]]; then
+  mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
+  chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+fi
+
 export XDG_CURRENT_DESKTOP="CouchDE"
 export XDG_SESSION_DESKTOP="couch-de"
 export DESKTOP_SESSION="couch-de"
 export COUCH_DE_SESSION="1"
-export COUCH_DE_VERSION="0.6.0"
+export COUCH_DE_VERSION="0.6.1"
+
+# Prevent WebKitGTK DMA-BUF renderer crash/blank screen on Fedora Wayland & X11
+if [[ "${COUCH_DE_WEBKIT_DMABUF:-0}" != "1" ]]; then
+  export WEBKIT_DISABLE_DMABUF_RENDERER="1"
+fi
+
+# Detect NVIDIA GPU and apply wlroots/Wayland stability vars automatically
+if [[ -e /proc/driver/nvidia/version ]] || grep -qi '^nvidia ' /proc/modules 2>/dev/null; then
+  export WLR_NO_HARDWARE_CURSORS="${WLR_NO_HARDWARE_CURSORS:-1}"
+  export LIBVA_DRIVER_NAME="${LIBVA_DRIVER_NAME:-nvidia}"
+  export GBM_BACKEND="${GBM_BACKEND:-nvidia-drm}"
+  log_msg "NVIDIA driver detected — enabled WLR_NO_HARDWARE_CURSORS=1"
+fi
 
 if [[ "$MODE" == "wayland" ]]; then
   export XDG_SESSION_TYPE="wayland"
@@ -31,15 +75,19 @@ else
   export XDG_SESSION_TYPE="x11"
   export QT_QPA_PLATFORM="xcb"
   export GDK_BACKEND="x11"
+  export SDL_VIDEODRIVER="x11"
+  export ELECTRON_OZONE_PLATFORM_HINT="x11"
 fi
 
 # Locate Couch DE installation
 APP_DIR=""
+SCRIPT_REAL="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")"
+SCRIPT_PARENT="$(cd "$(dirname "$SCRIPT_REAL")/.." 2>/dev/null && pwd || true)"
 for candidate in \
   "${COUCH_DE_HOME:-}" \
   "/opt/couch-de" \
   "$HOME/.local/share/couch-launcher" \
-  "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; do
+  "$SCRIPT_PARENT"; do
   if [[ -n "$candidate" && -f "$candidate/launcher.py" ]]; then
     APP_DIR="$candidate"
     break
@@ -47,16 +95,24 @@ for candidate in \
 done
 
 if [[ -z "$APP_DIR" ]]; then
-  echo "Couch DE Error: launcher.py not found in /opt/couch-de or ~/.local/share/couch-launcher" >&2
+  log_msg "FATAL: launcher.py not found in /opt/couch-de or ~/.local/share/couch-launcher"
   exit 1
 fi
+export COUCH_DE_HOME="$APP_DIR"
 
-CONFIG_ROOT="${XDG_CONFIG_HOME:-$HOME/.config}/custom-launcher"
-DE_CONF="$CONFIG_ROOT/de-session.conf"
-LABWC_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/couch-de/labwc"
-mkdir -p "$CONFIG_ROOT" "$LABWC_DIR"
+INNER_BIN="$APP_DIR/session/couch-de-inner"
+if [[ ! -x "$INNER_BIN" ]]; then
+  # Fallback wrapper in runtime dir if older install is missing couch-de-inner
+  INNER_BIN="$XDG_RUNTIME_DIR/couch-de-inner.sh"
+  cat > "$INNER_BIN" <<EOF
+#!/usr/bin/env bash
+exec python3 "$APP_DIR/launcher.py" --session >> "$SESSION_LOG" 2>&1
+EOF
+  chmod 755 "$INNER_BIN" 2>/dev/null || true
+fi
 
 # Load user DE session preferences if present
+DE_CONF="$CONFIG_ROOT/de-session.conf"
 PREFERRED_COMPOSITOR="auto"
 PREFERRED_SHELL="auto"
 GAMESCOPE_WIDTH="1920"
@@ -65,12 +121,14 @@ GAMESCOPE_HZ="60"
 GAMESCOPE_HDR="0"
 if [[ -f "$DE_CONF" ]]; then
   while IFS='=' read -r k v; do
+    k="${k// /}"
+    v="${v//$'\r'/}"
     case "$k" in
-      compositor) PREFERRED_COMPOSITOR="$v" ;;
-      shell) PREFERRED_SHELL="$v" ;;
-      gamescope_width) GAMESCOPE_WIDTH="$v" ;;
-      gamescope_height) GAMESCOPE_HEIGHT="$v" ;;
-      gamescope_hz) GAMESCOPE_HZ="$v" ;;
+      compositor) [[ -n "$v" ]] && PREFERRED_COMPOSITOR="$v" ;;
+      shell) [[ -n "$v" ]] && PREFERRED_SHELL="$v" ;;
+      gamescope_width) [[ "$v" =~ ^[0-9]+$ ]] && GAMESCOPE_WIDTH="$v" ;;
+      gamescope_height) [[ "$v" =~ ^[0-9]+$ ]] && GAMESCOPE_HEIGHT="$v" ;;
+      gamescope_hz) [[ "$v" =~ ^[0-9]+$ ]] && GAMESCOPE_HZ="$v" ;;
       gamescope_hdr) GAMESCOPE_HDR="$v" ;;
     esac
   done < "$DE_CONF"
@@ -78,59 +136,9 @@ fi
 if [[ -n "$COMPOSITOR_OVERRIDE" ]]; then
   PREFERRED_COMPOSITOR="$COMPOSITOR_OVERRIDE"
 fi
-
-# Propagate session environment to systemd user services & D-Bus
-if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-  dbus-update-activation-environment --systemd \
-    DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP \
-    XDG_SESSION_TYPE DESKTOP_SESSION COUCH_DE_SESSION QT_QPA_PLATFORM 2>/dev/null || true
-fi
-if command -v systemctl >/dev/null 2>&1; then
-  systemctl --user import-environment \
-    DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP \
-    XDG_SESSION_TYPE DESKTOP_SESSION COUCH_DE_SESSION 2>/dev/null || true
-fi
-
-# Start essential Linux desktop daemons cleanly in background
-start_bg() {
-  if command -v "$1" >/dev/null 2>&1; then
-    if ! pgrep -u "$USER" -x "$(basename "$1")" >/dev/null 2>&1; then
-      "$@" >/dev/null 2>&1 &
-    fi
-  fi
-}
-
-# Audio (PipeWire / WirePlumber)
-if command -v systemctl >/dev/null 2>&1; then
-  systemctl --user start pipewire.socket pipewire-pulse.socket wireplumber.service 2>/dev/null || true
-fi
-
-# Polkit authentication agent (allows Flatpak/OS elevation dialogs natively)
-for polkit in \
-  /usr/libexec/polkit-kde-authentication-agent-1 \
-  /usr/lib/polkit-kde-authentication-agent-1 \
-  /usr/libexec/lxqt-policykit-agent \
-  /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 \
-  /usr/libexec/polkit-gnome-authentication-agent-1; do
-  if [[ -x "$polkit" ]]; then
-    start_bg "$polkit"
-    break
-  fi
-done
-
-# Removable drive automounting & controller virtual input daemon
-start_bg udiskie --smart-tray --automount
-start_bg ydotoold
-
-# XDG Desktop Portal for Flatpaks & native apps
-if command -v systemctl >/dev/null 2>&1; then
-  systemctl --user restart xdg-desktop-portal.service 2>/dev/null || true
-fi
-
 export COUCH_DE_SHELL_BACKEND="$PREFERRED_SHELL"
-SHELL_CMD="python3 \"$APP_DIR/launcher.py\" --session"
 
-# Generate default labwc configuration for Couch DE if missing
+# Generate universal, schema-safe labwc config compatible with labwc 0.6 through 0.9+
 if [[ ! -f "$LABWC_DIR/rc.xml" ]]; then
   cat > "$LABWC_DIR/rc.xml" <<'EOF'
 <?xml version="1.0"?>
@@ -138,13 +146,7 @@ if [[ ! -f "$LABWC_DIR/rc.xml" ]]; then
   <core>
     <decoration>server</decoration>
     <gap>0</gap>
-    <adaptiveSync>yes</adaptiveSync>
-    <allowTearing>yes</allowTearing>
   </core>
-  <theme>
-    <name>CouchDE</name>
-    <cornerRadius>10</cornerRadius>
-  </theme>
   <keyboard>
     <default />
     <keybind key="A-Tab">
@@ -163,73 +165,138 @@ if [[ ! -f "$LABWC_DIR/rc.xml" ]]; then
       <action name="ToggleMaximize" />
     </keybind>
   </keyboard>
-  <windowRules>
-    <windowRule identifier="couch-de-shell">
-      <action name="SetDecorations" decorations="none" />
-      <action name="Maximize" />
-    </windowRule>
-    <windowRule identifier="org.couchde.shell">
-      <action name="SetDecorations" decorations="none" />
-      <action name="Maximize" />
-    </windowRule>
-  </windowRules>
 </labwc_config>
 EOF
 fi
 
-pick_compositor() {
-  if [[ "$MODE" == "x11" ]]; then
-    if command -v openbox >/dev/null 2>&1; then
-      echo "openbox"
-      return
-    fi
-    echo "direct-x11"
-    return
+run_x11_session() {
+  log_msg "Starting X11 session (DISPLAY=${DISPLAY:-unset})"
+  # Clear Fedora Plymouth / default X11 root stipple to Couch DE dark surface immediately
+  if command -v xsetroot >/dev/null 2>&1; then
+    xsetroot -solid "#0c0e14" >/dev/null 2>&1 || true
   fi
-  if [[ "$PREFERRED_COMPOSITOR" != "auto" ]] && command -v "$PREFERRED_COMPOSITOR" >/dev/null 2>&1; then
-    echo "$PREFERRED_COMPOSITOR"
-    return
+  if command -v xset >/dev/null 2>&1; then
+    xset s off -dpms >/dev/null 2>&1 || true
   fi
-  for comp in labwc gamescope cage kwin_wayland openbox; do
-    if command -v "$comp" >/dev/null 2>&1; then
-      echo "$comp"
-      return
-    fi
-  done
-  echo "none"
+
+  WM_PID=""
+  if command -v openbox >/dev/null 2>&1; then
+    export COUCH_DE_COMPOSITOR="openbox"
+    log_msg "Launching Openbox window manager"
+    openbox --sm-disable >> "$SESSION_LOG" 2>&1 &
+    WM_PID=$!
+    sleep 0.3
+  elif command -v kwin_x11 >/dev/null 2>&1; then
+    export COUCH_DE_COMPOSITOR="kwin_x11"
+    log_msg "Launching KWin X11 window manager"
+    kwin_x11 --replace >> "$SESSION_LOG" 2>&1 &
+    WM_PID=$!
+    sleep 0.5
+  elif command -v xfwm4 >/dev/null 2>&1; then
+    export COUCH_DE_COMPOSITOR="xfwm4"
+    log_msg "Launching Xfwm4 window manager"
+    xfwm4 --compositor=off >> "$SESSION_LOG" 2>&1 &
+    WM_PID=$!
+    sleep 0.4
+  else
+    export COUCH_DE_COMPOSITOR="direct-x11"
+    log_msg "No X11 window manager found; running Couch DE shell directly on X11"
+  fi
+
+  "$INNER_BIN"
+  RC=$?
+  log_msg "X11 inner runner finished (rc=$RC)"
+  if [[ -n "$WM_PID" ]]; then
+    kill "$WM_PID" 2>/dev/null || true
+    wait "$WM_PID" 2>/dev/null || true
+  fi
+  exit "$RC"
 }
 
-COMP="$(pick_compositor)"
-export COUCH_DE_COMPOSITOR="$COMP"
+if [[ "$MODE" == "x11" ]]; then
+  run_x11_session
+fi
 
-case "$COMP" in
-  labwc)
-    exec labwc -C "$LABWC_DIR" -s "$SHELL_CMD"
-    ;;
-  gamescope)
-    GS_ARGS=(-W "$GAMESCOPE_WIDTH" -H "$GAMESCOPE_HEIGHT" -r "$GAMESCOPE_HZ" -f -e)
-    if [[ "$GAMESCOPE_HDR" == "1" ]]; then
-      GS_ARGS+=(--hdr-enabled)
-    fi
-    exec gamescope "${GS_ARGS[@]}" -- python3 "$APP_DIR/launcher.py" --session
-    ;;
-  cage)
-    exec cage -s -- python3 "$APP_DIR/launcher.py" --session
-    ;;
-  kwin_wayland)
-    exec kwin_wayland --xwayland --exit-with-session="$SHELL_CMD"
-    ;;
-  openbox)
-    openbox --sm-disable &
-    OB_PID=$!
-    python3 "$APP_DIR/launcher.py" --session
-    kill "$OB_PID" 2>/dev/null || true
-    ;;
-  direct-x11)
-    exec python3 "$APP_DIR/launcher.py" --session
-    ;;
-  *)
-    echo "Couch DE Error: No supported compositor found (install labwc, gamescope, cage, or openbox)." >&2
-    exit 1
-    ;;
-esac
+# Build ordered Wayland compositor fallback chain
+CANDIDATES=()
+if [[ "$PREFERRED_COMPOSITOR" != "auto" && -n "$PREFERRED_COMPOSITOR" ]]; then
+  if command -v "$PREFERRED_COMPOSITOR" >/dev/null 2>&1; then
+    CANDIDATES+=("$PREFERRED_COMPOSITOR")
+  else
+    log_msg "Preferred compositor '$PREFERRED_COMPOSITOR' not installed; using auto fallback"
+  fi
+fi
+
+for comp in labwc kwin_wayland cage gamescope; do
+  if command -v "$comp" >/dev/null 2>&1; then
+    already=0
+    for c in "${CANDIDATES[@]}"; do
+      [[ "$c" == "$comp" ]] && already=1
+    done
+    [[ "$already" -eq 0 ]] && CANDIDATES+=("$comp")
+  fi
+done
+
+if [[ "${#CANDIDATES[@]}" -eq 0 ]]; then
+  log_msg "FATAL: No supported Wayland compositor installed (labwc, kwin_wayland, cage, gamescope)"
+  exit 1
+fi
+
+log_msg "Wayland compositor candidates: ${CANDIDATES[*]}"
+
+# Wrap in dbus-run-session only if display manager did not provide DBUS_SESSION_BUS_ADDRESS
+run_with_dbus() {
+  if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]] && command -v dbus-run-session >/dev/null 2>&1; then
+    dbus-run-session -- "$@"
+  else
+    "$@"
+  fi
+}
+
+LAST_RC=1
+for COMP in "${CANDIDATES[@]}"; do
+  export COUCH_DE_COMPOSITOR="$COMP"
+  START_TS="$(date +%s 2>/dev/null || echo 0)"
+  log_msg "Attempting Wayland compositor: $COMP"
+
+  case "$COMP" in
+    labwc)
+      run_with_dbus labwc -C "$LABWC_DIR" -s "$INNER_BIN" >> "$SESSION_LOG" 2>&1
+      LAST_RC=$?
+      ;;
+    kwin_wayland)
+      # Unset any stray DISPLAY/WAYLAND_DISPLAY so KWin uses native DRM backend cleanly
+      env -u DISPLAY -u WAYLAND_DISPLAY QT_QPA_PLATFORM=wayland \
+        run_with_dbus kwin_wayland --xwayland --exit-with-session "$INNER_BIN" >> "$SESSION_LOG" 2>&1
+      LAST_RC=$?
+      ;;
+    cage)
+      run_with_dbus cage -s -- "$INNER_BIN" >> "$SESSION_LOG" 2>&1
+      LAST_RC=$?
+      ;;
+    gamescope)
+      GS_ARGS=(-W "$GAMESCOPE_WIDTH" -H "$GAMESCOPE_HEIGHT" -r "$GAMESCOPE_HZ" -f -e)
+      if [[ "$GAMESCOPE_HDR" == "1" ]]; then
+        GS_ARGS+=(--hdr-enabled)
+      fi
+      run_with_dbus gamescope "${GS_ARGS[@]}" -- "$INNER_BIN" >> "$SESSION_LOG" 2>&1
+      LAST_RC=$?
+      ;;
+    *)
+      continue
+      ;;
+  esac
+
+  END_TS="$(date +%s 2>/dev/null || echo 0)"
+  ELAPSED=$((END_TS - START_TS))
+  log_msg "Compositor '$COMP' exited with rc=$LAST_RC after ${ELAPSED}s"
+
+  # If compositor ran cleanly (rc=0) OR stayed alive >= 8s, treat as normal session end
+  if [[ "$LAST_RC" -eq 0 || "$ELAPSED" -ge 8 ]]; then
+    exit "$LAST_RC"
+  fi
+  log_msg "Compositor '$COMP' failed immediately (${ELAPSED}s, rc=$LAST_RC) — trying next fallback compositor..."
+done
+
+log_msg "All Wayland compositors failed (last rc=$LAST_RC). Check $SESSION_LOG for details."
+exit "$LAST_RC"

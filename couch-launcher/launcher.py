@@ -43,7 +43,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeou
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "custom-launcher")
@@ -7707,7 +7707,7 @@ def _desktop_session_info():
     sconf = _de_read_session_conf()
     is_de = os.environ.get("COUCH_DE_SESSION") == "1" or (os.environ.get("XDG_CURRENT_DESKTOP") or "").lower() == "couchde"
     sess_type = "wayland" if (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("XDG_SESSION_TYPE") == "wayland") else "x11"
-    avail_comp = [c for c in ("labwc", "gamescope", "cage", "openbox") if shutil.which(c)]
+    avail_comp = [c for c in ("labwc", "kwin_wayland", "gamescope", "cage", "openbox") if shutil.which(c)]
     comp = os.environ.get("COUCH_DE_COMPOSITOR") or (avail_comp[0] if avail_comp else ("kwin_wayland" if sess_type == "wayland" else "x11"))
     ram_gb = 16
     try:
@@ -14021,43 +14021,77 @@ class Handler(BaseHTTPRequestHandler):
 
 
 # ---------------------------------------------------------------- browser / native shell host
-def browser_command(url, session_mode=False):
-    # In native Linux DE session mode, prefer dedicated WebKitGTK / Qt6 WebEngine borderless shell
+def shell_candidates(url, session_mode=False):
+    """Return ordered list of (backend_name, argv) candidates for resilient failover."""
     preferred_shell = (os.environ.get("COUCH_DE_SHELL_BACKEND") or _de_read_session_conf().get("shell") or "auto").lower()
     shell_host = os.path.join(APP_DIR, "session", "couch-de-shell.py")
-    if (session_mode or preferred_shell in ("webkitgtk", "qtwebengine")) and preferred_shell not in ("chromium", "firefox") and os.path.isfile(shell_host):
+    candidates = []
+
+    def _probe_host(backend_name):
+        if not os.path.isfile(shell_host):
+            return False
         try:
-            probe_mod = "gi" if preferred_shell in ("auto", "webkitgtk") else "PyQt6.QtWebEngineWidgets"
-            chk = subprocess.run([sys.executable, "-c", "import " + probe_mod], capture_output=True, timeout=3)
-            if chk.returncode == 0:
-                os.environ["COUCH_DE_SHELL_ACTIVE"] = "webkitgtk" if probe_mod == "gi" else "qtwebengine"
-                return [sys.executable, shell_host, url, "--backend", preferred_shell if preferred_shell in ("webkitgtk", "qtwebengine") else "auto"]
+            chk = subprocess.run(
+                [sys.executable, shell_host, "--probe", "--backend", backend_name],
+                capture_output=True,
+                timeout=4,
+            )
+            return chk.returncode == 0
         except Exception:
-            pass
+            return False
+
+    if (session_mode or preferred_shell in ("webkitgtk", "qtwebengine")) and preferred_shell not in ("chromium", "firefox"):
+        if preferred_shell in ("auto", "webkitgtk") and _probe_host("webkitgtk"):
+            candidates.append(("webkitgtk", [sys.executable, shell_host, url, "--backend", "webkitgtk"]))
+        if preferred_shell in ("auto", "qtwebengine") and _probe_host("qtwebengine"):
+            candidates.append(("qtwebengine", [sys.executable, shell_host, url, "--backend", "qtwebengine"]))
 
     profile = os.path.join(CONFIG_DIR, "browser-profile")
     os.makedirs(profile, exist_ok=True)
+    is_x11 = (os.environ.get("XDG_SESSION_TYPE", "").lower() == "x11") and not os.environ.get("WAYLAND_DISPLAY")
+
     ch = chromium_path()
-    if ch and preferred_shell != "firefox":
-        os.environ["COUCH_DE_SHELL_ACTIVE"] = "chromium"
-        return [
+    if ch:
+        ozone_flag = "--ozone-platform=x11" if is_x11 else "--ozone-platform-hint=auto"
+        ch_cmd = [
             ch, "--kiosk", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check",
             "--autoplay-policy=no-user-gesture-required", "--disable-infobars",
             "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling",
-            "--enable-features=VaapiVideoDecoder,VaapiIgnoreDriverChecks", "--ozone-platform-hint=auto", url,
+            "--enable-features=VaapiVideoDecoder,VaapiIgnoreDriverChecks", ozone_flag, url,
         ]
+        if preferred_shell == "chromium":
+            candidates.insert(0, ("chromium", ch_cmd))
+        else:
+            candidates.append(("chromium", ch_cmd))
+
     ff = which_any("firefox")
     if ff:
-        os.environ["COUCH_DE_SHELL_ACTIVE"] = "firefox"
-        with open(os.path.join(profile, "user.js"), "w") as f:
-            f.write(
-                'user_pref("media.autoplay.default", 0);\n'
-                'user_pref("media.autoplay.blocking_policy", 0);\n'
-                'user_pref("browser.shell.checkDefaultBrowser", false);\n'
-                'user_pref("media.ffmpeg.vaapi.enabled", true);\n'
-            )
-        return [ff, "--kiosk", "--no-remote", "--profile", profile, url]
-    return None
+        try:
+            with open(os.path.join(profile, "user.js"), "w") as f:
+                f.write(
+                    'user_pref("media.autoplay.default", 0);\n'
+                    'user_pref("media.autoplay.blocking_policy", 0);\n'
+                    'user_pref("browser.shell.checkDefaultBrowser", false);\n'
+                    'user_pref("media.ffmpeg.vaapi.enabled", true);\n'
+                )
+        except Exception:
+            pass
+        ff_cmd = [ff, "--kiosk", "--no-remote", "--profile", profile, url]
+        if preferred_shell == "firefox":
+            candidates.insert(0, ("firefox", ff_cmd))
+        else:
+            candidates.append(("firefox", ff_cmd))
+
+    return candidates
+
+
+def browser_command(url, session_mode=False):
+    cands = shell_candidates(url, session_mode=session_mode)
+    if not cands:
+        return None
+    name, cmd = cands[0]
+    os.environ["COUCH_DE_SHELL_ACTIVE"] = name
+    return cmd
 
 
 # ---------------------------------------------------------------- installer (desktop icon + native DE)
@@ -14080,7 +14114,7 @@ def install():
                     shutil.copy2(sp, os.path.join(s_dst, fn))
 
     os.chmod(os.path.join(dest, "launcher.py"), 0o755)
-    for ex in ("install-de.sh", "session/couch-de-session", "session/couch-de-shell.py"):
+    for ex in ("install-de.sh", "session/couch-de-session", "session/couch-de-inner", "session/couch-de-shell.py"):
         ep = os.path.join(dest, ex)
         if os.path.isfile(ep):
             os.chmod(ep, 0o755)
@@ -14179,13 +14213,24 @@ def main():
     url = "http://127.0.0.1:%d/" % _SERVER_PORT
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
-    items, meta = library.get(force=True)
-    log(
-        "Library: %d games (%d added by you), %d apps (Steam %s)"
-        % (meta["games"], meta["added"], meta["apps"], "found" if meta["steam_found"] else "NOT found")
-    )
-    if cfg.get("steam_autostart", True) and meta["steam_found"] and not DRY_LAUNCH:
-        threading.Thread(target=start_steam_silent, daemon=True, name="steam-silent-boot").start()
+    def _initial_hydrate():
+        try:
+            items, meta = library.get(force=True)
+            log(
+                "Library: %d games (%d added by you), %d apps (Steam %s)"
+                % (meta["games"], meta["added"], meta["apps"], "found" if meta["steam_found"] else "NOT found")
+            )
+            if cfg.get("steam_autostart", True) and meta["steam_found"] and not DRY_LAUNCH:
+                threading.Thread(target=start_steam_silent, daemon=True, name="steam-silent-boot").start()
+        except Exception as e:
+            log("Initial library hydration warning:", e)
+
+    if args.session:
+        # In DE session mode, paint the shell immediately without blocking on Steam scan
+        threading.Thread(target=_initial_hydrate, daemon=True, name="session-hydrate").start()
+    else:
+        _initial_hydrate()
+
     if not DRY_LAUNCH:
         _start_select_exit_watcher()
     _start_flathub_warmup_async()
@@ -14199,18 +14244,31 @@ def main():
         except KeyboardInterrupt:
             return 0
 
-    cmd = browser_command(url, session_mode=bool(args.session))
-    if not cmd:
-        alert("No supported shell host or browser found. Install python3-gobject + webkit2gtk, Chromium, or Firefox.")
+    candidates = shell_candidates(url, session_mode=bool(args.session))
+    if not candidates:
+        alert("No supported shell host or browser found. Install webkitgtk6.0/webkit2gtk4.1, Chromium, or Firefox.")
         return 1
-    log("Opening:", " ".join(cmd))
+
+    last_rc = 0
     try:
-        _LAUNCHER_BROWSER_PROC = subprocess.Popen(cmd, start_new_session=True)
-        _LAUNCHER_BROWSER_PROC.wait()
+        for idx, (backend_name, cmd) in enumerate(candidates):
+            os.environ["COUCH_DE_SHELL_ACTIVE"] = backend_name
+            log("Opening shell host [%s]: %s" % (backend_name, " ".join(cmd)))
+            started_at = time.monotonic()
+            _LAUNCHER_BROWSER_PROC = subprocess.Popen(cmd, start_new_session=True)
+            last_rc = _LAUNCHER_BROWSER_PROC.wait()
+            elapsed = time.monotonic() - started_at
+            log("Shell host [%s] exited rc=%s after %.1fs" % (backend_name, last_rc, elapsed))
+            # If the backend returned 42 (unsupported) OR crashed immediately (< 6s with non-zero rc),
+            # automatically fail over to the next candidate instead of dropping back to SDDM!
+            if idx + 1 < len(candidates) and (last_rc == 42 or (last_rc != 0 and elapsed < 6.0)):
+                log("Failing over from [%s] to next shell candidate..." % backend_name)
+                continue
+            break
     finally:
         _LAUNCHER_BROWSER_PROC = None
         server.shutdown()
-    return 0
+    return int(last_rc) if last_rc != 42 else 1
 
 
 if __name__ == "__main__":

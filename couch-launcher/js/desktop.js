@@ -1,4 +1,4 @@
-/* Couch DE v0.6.0 — Native Linux Desktop Environment Shell Controller
+/* Couch DE v0.6.1 — Native Linux Desktop Environment Shell Controller
  * Manages the Top Bar system tray, Desktop Control Center (Session & Install, Displays,
  * Wi-Fi & Network, Bluetooth, Audio Devices, Storage & Drives, Power & Security),
  * Window Overview switcher, Lock Screen overlay, and Desktop Notification Center.
@@ -326,7 +326,7 @@
 
   function renderSessionPane(body) {
     const s = state.session || {
-      version: "0.6.0",
+      version: "0.6.1",
       isDesktopSession: true,
       sessionType: "wayland",
       compositor: "labwc",
@@ -381,7 +381,7 @@
             <small>Select labwc for full multi-window desktop or gamescope for console HDR/FSR mode</small>
           </div>
           <select id="de-compositor-select" class="gd-size-select" aria-label="Preferred Wayland or X11 compositor">
-            ${["auto", "labwc", "gamescope", "cage", "openbox"].map((c) => `<option value="${c}" ${s.preferredCompositor === c ? "selected" : ""}>${c === "auto" ? "Auto (labwc -> gamescope)" : c}</option>`).join("")}
+            ${["auto", "labwc", "kwin_wayland", "gamescope", "cage", "openbox"].map((c) => `<option value="${c}" ${s.preferredCompositor === c ? "selected" : ""}>${c === "auto" ? "Auto (labwc -> kwin_wayland)" : c}</option>`).join("")}
           </select>
         </div>
         <div class="de-row">
@@ -410,9 +410,9 @@
 
       <div class="de-section">
         <h4>Install as Native Linux Desktop Environment</h4>
-        <p class="de-help">Download the v0.6.0 Linux package, extract it, and run <code>sudo ./install-de.sh</code> (or double-click <strong>Install Desktop Environment</strong>) to register <strong>Couch DE (Wayland)</strong> and <strong>Couch DE (X11 Fallback)</strong> on your SDDM, GDM, or LightDM login screen.</p>
+        <p class="de-help">Download the v0.6.1 Linux package, extract it, and run <code>sudo ./install-de.sh</code> (or double-click <strong>Install Desktop Environment</strong>) to register <strong>Couch DE (Wayland)</strong> and <strong>Couch DE (X11 Fallback)</strong> on your SDDM, GDM, or LightDM login screen.</p>
         <div class="de-btn-row">
-          <button type="button" id="de-download-pkg" class="ed-btn primary">Download Couch DE v0.6.0 (.tar.gz)</button>
+          <button type="button" id="de-download-pkg" class="ed-btn primary">Download Couch DE v0.6.1 (.tar.gz)</button>
           <button type="button" id="de-copy-cmd" class="ed-btn">Copy Install Command</button>
           <button type="button" id="de-test-notif" class="ed-btn">Send Test Notification</button>
         </div>
@@ -456,14 +456,14 @@
     $("#de-download-pkg")?.addEventListener("click", () => {
       const a = document.createElement("a");
       a.href = "/api/download-linux-bundle";
-      a.download = "couch-launcher-v0.6.0-linux.tar.gz";
+      a.download = "couch-launcher-v0.6.1-linux.tar.gz";
       document.body.appendChild(a);
       a.click();
       a.remove();
-      state.hooks.toast("Downloading couch-launcher-v0.6.0-linux.tar.gz…");
+      state.hooks.toast("Downloading couch-launcher-v0.6.1-linux.tar.gz…");
     });
     $("#de-copy-cmd")?.addEventListener("click", async () => {
-      const cmd = "tar -xzf couch-launcher-v0.6.0-linux.tar.gz && cd couch-launcher && sudo ./install-de.sh";
+      const cmd = "tar -xzf couch-launcher-v0.6.1-linux.tar.gz && cd couch-launcher && sudo ./install-de.sh";
       try {
         await navigator.clipboard.writeText(cmd);
         state.hooks.toast("Copied install command to clipboard");

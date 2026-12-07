@@ -1168,7 +1168,7 @@ function buildPublicLibrary() {
   }
   return {
     live: true,
-    version: '0.6.0',
+    version: '0.6.1',
     meta: {
       steam_found: true,
       games: games.filter((x) => x.type === 'game').length,
@@ -2770,6 +2770,7 @@ app.post('/api/upload-splash', express.raw({ type: '*/*', limit: '45mb' }), (req
 
 app.get('/api/download-linux-bundle', (_req: Request, res: Response) => {
   const possibleBundles = [
+    path.join(ROOT, 'couch-launcher-v0.6.1-linux.tar.gz'),
     path.join(ROOT, 'couch-launcher-v0.6.0-linux.tar.gz'),
     path.join(ROOT, 'couch-launcher-v0.5.8-linux.tar.gz'),
     path.join(ROOT, 'couch-launcher-v0.5.7-linux.tar.gz'),
@@ -3594,7 +3595,7 @@ function addPreviewNotification(appName: string, title: string, body: string, ur
 app.get('/api/desktop/session', (_req: Request, res: Response) => {
   res.json({
     ok: true,
-    version: '0.6.0',
+    version: '0.6.1',
     isDesktopSession: previewDesktopState.isDesktopSession,
     sessionType: previewDesktopState.sessionType,
     compositor: previewDesktopState.compositor,
@@ -4962,7 +4963,7 @@ app.post('/api/rescan', async (_req: Request, res: Response) => {
 });
 
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Couch DE v0.6.0 server listening on http://localhost:${PORT}`);
+  console.log(`Couch DE v0.6.1 server listening on http://localhost:${PORT}`);
   fetchFlathubLiveCatalog('').catch(() => {});
   warmLibraryArtwork()
     .then(() => warmLibraryMusic())

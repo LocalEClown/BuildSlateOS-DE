@@ -1,13 +1,14 @@
-COUCH DE v0.6.0  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.6.1  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click couch-launcher-v0.6.0-linux.tar.gz and choose "Extract here".
+1. Right-click couch-launcher-v0.6.1-linux.tar.gz and choose "Extract here".
 2. Open the extracted couch-launcher folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh
    (Pass --autologin=$USER for instant boot straight into Couch DE on SDDM/GDM.)
 3. Log out of your current desktop. At your Linux login screen (SDDM / GDM / LightDM),
-   select "Couch DE (Wayland)" (or "Couch DE (X11 Fallback)") and sign in!
+   select "Couch DE (Wayland)" (or "Couch DE (X11 Fallback)" if Xorg is installed) and sign in!
+   Session diagnostics are logged to: ~/.config/custom-launcher/session.log
    To uninstall the system session later: sudo ./install-de.sh --uninstall
 
 OPTION B: INSTALL AS A STANDALONE APP LAUNCHER (INSIDE KDE / GNOME)
@@ -16,8 +17,12 @@ OPTION B: INSTALL AS A STANDALONE APP LAUNCHER (INSIDE KDE / GNOME)
 2. Launch "Couch DE" from your desktop or application menu anytime.
 
 REQUIREMENTS
-- Wayland compositor (labwc, gamescope, cage, or kwin_wayland — auto-installed by install-de.sh)
-- WebKitGTK (python3-gobject + webkitgtk6.0) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
+- Wayland compositor (labwc, kwin_wayland, gamescope, or cage — auto-installed by install-de.sh)
+- WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
+
+NEW IN v0.6.1 — FEDORA WAYLAND & X11 SESSION BOOT RELIABILITY FIX
+- Fixed Wayland Crash & SDDM Login Bounce-Back: hardened couch-de-session with an argumentless inner session runner (couch-de-inner) launched inside the live compositor, added automatic Wayland compositor failover (labwc -> kwin_wayland -> cage -> gamescope) if a compositor exits immediately, added real WebKitGTK 6.0 (GTK4) & WebKit2 4.1 (GTK3) --probe checks + automatic WebKitGTK -> Qt6 -> Chromium -> Firefox failover in launcher.py, enabled WEBKIT_DISABLE_DMABUF_RENDERER=1 + WLR_NO_HARDWARE_CURSORS=1 on NVIDIA to prevent Wayland EGL crashes, and fixed Fedora SELinux labels (install -m + restorecon -RF) and world-readable /opt/couch-de permissions.
+- Fixed X11 Freeze on Fedora Splash Screen: moved D-Bus/PipeWire/xdg-desktop-portal startup inside the live compositor using non-blocking systemctl --no-block calls (eliminating the 90s portal hang), painted the X11 root surface dark before launching Openbox/KWin X11, made initial Steam library scanning asynchronous in --session mode for instant first-frame boot, added full logging to ~/.config/custom-launcher/session.log, and guarded X11 .desktop registration when Xorg is not installed on Wayland-only Fedora systems.
 
 NEW IN v0.6.0 — FULL NATIVE LINUX DESKTOP ENVIRONMENT (COUCH DE)
 - Real Wayland & X11 Linux Display Manager Session: added couch-de-session, native borderless WebKitGTK/QtWebEngine desktop shell host (couch-de-shell.py), FreeDesktop /usr/share/wayland-sessions/couch-de.desktop & /usr/share/xsessions/couch-de-x11.desktop entries, XDG Desktop Portal configuration, and multi-distro install-de.sh installer (Fedora/dnf, Arch/pacman, Ubuntu/Debian/apt, openSUSE/zypper) with optional SDDM/GDM auto-login.
