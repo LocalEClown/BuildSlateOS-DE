@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Couch DE v0.6.2 — Native Linux Desktop Environment Session Entrypoint
-# Invoked by SDDM / GDM / LightDM / Greetd via /usr/share/wayland-sessions/couch-de.desktop
-# or /usr/share/xsessions/couch-de-x11.desktop, or directly from a TTY.
+# BuildSlateDE v0.6.2 — Native Linux Desktop Environment Session Entrypoint
+# Invoked by SDDM / GDM / LightDM / Greetd via /usr/share/wayland-sessions/buildslate-de.desktop
+# or /usr/share/xsessions/buildslate-de-x11.desktop, or directly from a TTY.
 
 MODE="wayland"
 COMPOSITOR_OVERRIDE=""
@@ -15,8 +15,8 @@ for arg in "$@"; do
   esac
 done
 
-CONFIG_ROOT="${XDG_CONFIG_HOME:-$HOME/.config}/custom-launcher"
-LABWC_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/couch-de/labwc"
+CONFIG_ROOT="${XDG_CONFIG_HOME:-$HOME/.config}/buildslate-de"
+LABWC_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/buildslate-de/labwc"
 mkdir -p "$CONFIG_ROOT" "$LABWC_DIR" 2>/dev/null || true
 SESSION_LOG="$CONFIG_ROOT/session.log"
 
@@ -40,14 +40,16 @@ if [[ ! -d "$XDG_RUNTIME_DIR" ]]; then
   chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 fi
 
-export XDG_CURRENT_DESKTOP="CouchDE"
-export XDG_SESSION_DESKTOP="couch-de"
-export DESKTOP_SESSION="couch-de"
+export XDG_CURRENT_DESKTOP="BuildSlateDE"
+export XDG_SESSION_DESKTOP="buildslate-de"
+export DESKTOP_SESSION="buildslate-de"
+export BUILDSLATE_DE_SESSION="1"
 export COUCH_DE_SESSION="1"
+export BUILDSLATE_DE_VERSION="0.6.2"
 export COUCH_DE_VERSION="0.6.2"
 
 # Prevent WebKitGTK DMA-BUF renderer crash/blank screen on Fedora Wayland & X11
-if [[ "${COUCH_DE_WEBKIT_DMABUF:-0}" != "1" ]]; then
+if [[ "${BUILDSLATE_DE_WEBKIT_DMABUF:-0}" != "1" && "${COUCH_DE_WEBKIT_DMABUF:-0}" != "1" ]]; then
   export WEBKIT_DISABLE_DMABUF_RENDERER="1"
 fi
 
@@ -56,14 +58,16 @@ if [[ -e /proc/driver/nvidia/version ]] || grep -qi '^nvidia ' /proc/modules 2>/
   export WLR_NO_HARDWARE_CURSORS="${WLR_NO_HARDWARE_CURSORS:-1}"
 fi
 
-# Locate Couch DE installation
+# Locate BuildSlateDE installation
 APP_DIR=""
 SCRIPT_REAL="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")"
 SCRIPT_PARENT="$(cd "$(dirname "$SCRIPT_REAL")/.." 2>/dev/null && pwd || true)"
 for candidate in \
+  "${BUILDSLATE_DE_HOME:-}" \
   "${COUCH_DE_HOME:-}" \
+  "/opt/buildslate-de" \
   "/opt/couch-de" \
-  "$HOME/.local/share/couch-launcher" \
+  "$HOME/.local/share/buildslate-de" \
   "$SCRIPT_PARENT"; do
   if [[ -n "$candidate" && -f "$candidate/launcher.py" ]]; then
     APP_DIR="$candidate"
@@ -74,8 +78,9 @@ done
 # Locate executable inner runner (prefer /usr/local/bin for Fedora SELinux bin_t)
 INNER_BIN=""
 for icand in \
+  "/usr/local/bin/buildslate-de-inner" \
   "/usr/local/bin/couch-de-inner" \
-  "$APP_DIR/session/couch-de-inner"; do
+  "$APP_DIR/session/buildslate-de-inner"; do
   if [[ -n "$icand" && -x "$icand" ]]; then
     INNER_BIN="$icand"
     break
@@ -83,7 +88,7 @@ for icand in \
 done
 
 if [[ -z "$INNER_BIN" && -n "$APP_DIR" ]]; then
-  INNER_BIN="$XDG_RUNTIME_DIR/couch-de-inner.sh"
+  INNER_BIN="$XDG_RUNTIME_DIR/buildslate-de-inner.sh"
   cat > "$INNER_BIN" <<EOF
 #!/usr/bin/env bash
 exec python3 "$APP_DIR/launcher.py" --session >> "$SESSION_LOG" 2>&1
@@ -116,11 +121,10 @@ fi
 if [[ -n "$COMPOSITOR_OVERRIDE" ]]; then
   PREFERRED_COMPOSITOR="$COMPOSITOR_OVERRIDE"
 fi
+export BUILDSLATE_DE_SHELL_BACKEND="$PREFERRED_SHELL"
 export COUCH_DE_SHELL_BACKEND="$PREFERRED_SHELL"
 
 # Build ordered Wayland compositor fallback chain:
-# Prefer kwin_wayland when available on KDE systems (already proven on host GPU/monitors),
-# then labwc -> cage -> gamescope.
 CANDIDATES=()
 if [[ "$PREFERRED_COMPOSITOR" != "auto" && -n "$PREFERRED_COMPOSITOR" ]]; then
   if command -v "$PREFERRED_COMPOSITOR" >/dev/null 2>&1; then
@@ -139,7 +143,7 @@ for comp in kwin_wayland labwc cage gamescope; do
 done
 
 if [[ "$CHECK_ONLY" -eq 1 ]]; then
-  echo "Couch DE v0.6.2 Pre-Flight Check"
+  echo "BuildSlateDE v0.6.2 Pre-Flight Check"
   echo "  APP_DIR           : ${APP_DIR:-MISSING}"
   echo "  INNER_BIN         : ${INNER_BIN:-MISSING}"
   echo "  PREFERRED_COMP    : $PREFERRED_COMPOSITOR"
@@ -151,16 +155,17 @@ if [[ "$CHECK_ONLY" -eq 1 ]]; then
 fi
 
 log_msg "=========================================="
-log_msg "Couch DE v0.6.2 session starting (mode=$MODE, user=${USER:-$(id -un)}, vtnr=${XDG_VTNR:-none}, dbus=${DBUS_SESSION_BUS_ADDRESS:-unset})"
+log_msg "BuildSlateDE v0.6.2 session starting (mode=$MODE, user=${USER:-$(id -un)}, vtnr=${XDG_VTNR:-none}, dbus=${DBUS_SESSION_BUS_ADDRESS:-unset})"
 
 if [[ -z "$APP_DIR" ]]; then
-  log_msg "FATAL: launcher.py not found in /opt/couch-de or ~/.local/share/couch-launcher"
+  log_msg "FATAL: launcher.py not found in /opt/buildslate-de or ~/.local/share/buildslate-de"
   exit 1
 fi
+export BUILDSLATE_DE_HOME="$APP_DIR"
 export COUCH_DE_HOME="$APP_DIR"
 
-# Write/refresh universal labwc config (replaces stale v0.6.0 rc.xml if present)
-if [[ ! -f "$LABWC_DIR/rc.xml" ]] || grep -qE '<allowTearing>|<name>CouchDE</name>' "$LABWC_DIR/rc.xml" 2>/dev/null; then
+# Write/refresh universal labwc config
+if [[ ! -f "$LABWC_DIR/rc.xml" ]] || grep -qE '<allowTearing>|<name>BuildSlateDE</name>' "$LABWC_DIR/rc.xml" 2>/dev/null; then
   cat > "$LABWC_DIR/rc.xml" <<'EOF'
 <?xml version="1.0"?>
 <labwc_config>
@@ -190,7 +195,6 @@ if [[ ! -f "$LABWC_DIR/rc.xml" ]] || grep -qE '<allowTearing>|<name>CouchDE</nam
 EOF
 fi
 
-# Run command under dbus-run-session ONLY if DBUS_SESSION_BUS_ADDRESS is not already provided by SDDM/systemd
 run_with_dbus() {
   if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]] && command -v dbus-run-session >/dev/null 2>&1; then
     dbus-run-session -- "$@"
@@ -216,26 +220,30 @@ run_x11_session() {
 
   WM_PID=""
   if command -v openbox >/dev/null 2>&1; then
+    export BUILDSLATE_DE_COMPOSITOR="openbox"
     export COUCH_DE_COMPOSITOR="openbox"
     log_msg "Launching Openbox window manager"
     openbox --sm-disable >> "$SESSION_LOG" 2>&1 &
     WM_PID=$!
     sleep 0.3
   elif command -v kwin_x11 >/dev/null 2>&1; then
+    export BUILDSLATE_DE_COMPOSITOR="kwin_x11"
     export COUCH_DE_COMPOSITOR="kwin_x11"
     log_msg "Launching KWin X11 window manager"
     kwin_x11 --replace >> "$SESSION_LOG" 2>&1 &
     WM_PID=$!
     sleep 0.5
   elif command -v xfwm4 >/dev/null 2>&1; then
+    export BUILDSLATE_DE_COMPOSITOR="xfwm4"
     export COUCH_DE_COMPOSITOR="xfwm4"
     log_msg "Launching Xfwm4 window manager"
     xfwm4 --compositor=off >> "$SESSION_LOG" 2>&1 &
     WM_PID=$!
     sleep 0.4
   else
+    export BUILDSLATE_DE_COMPOSITOR="direct-x11"
     export COUCH_DE_COMPOSITOR="direct-x11"
-    log_msg "No X11 window manager found; running Couch DE shell directly on X11"
+    log_msg "No X11 window manager found; running BuildSlateDE shell directly on X11"
   fi
 
   "$INNER_BIN"
@@ -267,14 +275,13 @@ log_msg "Wayland compositor candidates: ${CANDIDATES[*]} (INNER_BIN=$INNER_BIN)"
 
 LAST_RC=1
 for COMP in "${CANDIDATES[@]}"; do
+  export BUILDSLATE_DE_COMPOSITOR="$COMP"
   export COUCH_DE_COMPOSITOR="$COMP"
   START_TS="$(date +%s 2>/dev/null || echo 0)"
   log_msg "Attempting Wayland compositor: $COMP"
 
   case "$COMP" in
     kwin_wayland)
-      # CRITICAL: Unset QT_QPA_PLATFORM, DISPLAY, WAYLAND_DISPLAY so kwin_wayland boots natively on DRM/KMS
-      # (setting QT_QPA_PLATFORM=wayland makes KWin try nested mode and crash immediately!)
       KWIN_ARGS=()
       if command -v Xwayland >/dev/null 2>&1; then
         KWIN_ARGS+=(--xwayland)
@@ -312,7 +319,6 @@ for COMP in "${CANDIDATES[@]}"; do
   ELAPSED=$((END_TS - START_TS))
   log_msg "Compositor '$COMP' exited with rc=$LAST_RC after ${ELAPSED}s"
 
-  # If compositor ran cleanly (rc=0) AND stayed alive >= 5s, treat as normal user logout
   if [[ "$LAST_RC" -eq 0 && "$ELAPSED" -ge 5 ]]; then
     exit 0
   fi

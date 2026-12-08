@@ -229,8 +229,8 @@ test('parseKscreenDoctorJson & buildKscreenDoctorArgs handle Fedora KDE kwin_way
 });
 
 test('isLauncherShellWindow & shouldMinimizeShellOnAppLaunch prevent black screen on Hold Select', () => {
-  assert.equal(isLauncherShellWindow('Couch DE — Native Linux Desktop Environment'), true);
-  assert.equal(isLauncherShellWindow('Untitled', 'couch-de-shell', 'couch-de-shell'), true);
+  assert.equal(isLauncherShellWindow('BuildSlateDE — Native Linux Desktop Environment'), true);
+  assert.equal(isLauncherShellWindow('Untitled', 'buildslate-de-shell', 'buildslate-de-shell'), true);
   assert.equal(isLauncherShellWindow('Firefox', 'firefox', 'firefox', 4200, [4200]), true);
   assert.equal(isLauncherShellWindow('Firefox', 'firefox', 'firefox', 5000, [4200]), false);
   assert.equal(shouldMinimizeShellOnAppLaunch(true), false);

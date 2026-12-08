@@ -426,7 +426,11 @@ export function isLauncherShellWindow(
   if (pid > 0 && launcherPids.includes(pid)) return true;
   const blob = `${caption} ${resClass} ${resName}`.toLowerCase();
   return (
-    blob.includes('couch de')
+    blob.includes('buildslatede')
+    || blob.includes('buildslate de')
+    || blob.includes('buildslate-de-shell')
+    || blob.includes('org.buildslatede.shell')
+    || blob.includes('couch de')
     || blob.includes('couch launcher')
     || blob.includes('couch-de-shell')
     || blob.includes('org.couchde.shell')

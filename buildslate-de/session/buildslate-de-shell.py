@@ -77,7 +77,7 @@ def run_webkit_gtk4(url: str, title: str, fullscreen: bool, dmabuf_disabled: boo
     exit_code = [0]
 
     app = Gtk.Application(
-        application_id="org.couchde.shell",
+        application_id="org.buildslatede.shell",
         flags=Gio.ApplicationFlags.NON_UNIQUE,
     )
 
@@ -249,7 +249,7 @@ def run_qtwebengine(url: str, title: str, fullscreen: bool) -> int:
 
     app = QApplication(sys.argv)
     app.setApplicationName("buildslate-de-shell")
-    app.setDesktopFileName("org.couchde.shell")
+    app.setDesktopFileName("org.buildslatede.shell")
 
     view = QWebEngineView()
     view.setWindowTitle(title)

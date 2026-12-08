@@ -3579,12 +3579,13 @@ body.launching-mode #dock {
 
 /* ---------- v0.4.0 Newly Installed Card Highlight ---------- */
 @keyframes justInstalledPulse {
-  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 85%, transparent); }
-  50% { box-shadow: 0 0 0 12px color-mix(in srgb, var(--accent) 32%, transparent); }
-  100% { box-shadow: 0 0 0 0 transparent; }
+  0% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.03); opacity: 0.85; filter: brightness(1.2); }
+  100% { transform: scale(1); opacity: 1; }
 }
 .tile.just-installed .tile-frame {
   animation: justInstalledPulse 0.9s ease-out 2;
+  will-change: transform;
 }
 
 /* ---------- v0.4.0 Embedded Fix Match Inside Card Settings → Manage ---------- */
@@ -6235,15 +6236,9 @@ body.settings-over-modal #settings2 {
 
 /* Home Screen Highlight Spotlight Pulse */
 @keyframes cardSpotlightPulse {
-  0% {
-    box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.92), 0 0 28px rgba(56, 189, 248, 0.72);
-  }
-  50% {
-    box-shadow: 0 0 0 12px rgba(56, 189, 248, 0.28), 0 0 46px rgba(125, 211, 252, 0.85);
-  }
-  100% {
-    box-shadow: 0 0 0 0 rgba(56, 189, 248, 0), 0 0 14px rgba(56, 189, 248, 0.2);
-  }
+  0% { transform: scale(1); filter: brightness(1); }
+  50% { transform: scale(1.04); filter: brightness(1.25); }
+  100% { transform: scale(1); filter: brightness(1); }
 }
 .card.card-spotlight-pulse,
 .tile.card-spotlight-pulse .tile-frame {
@@ -6251,6 +6246,7 @@ body.settings-over-modal #settings2 {
   outline: 3px solid var(--accent2);
   outline-offset: 4px;
   z-index: 6;
+  will-change: transform;
 }
 
 /* Storefront Card Action Row & Highlight in Home Button */
