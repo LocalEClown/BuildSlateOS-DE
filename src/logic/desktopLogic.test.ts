@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyDesktopWindowAction,
+  buildBackgroundFilterValue,
   buildCompositorFailoverChain,
   buildKscreenDoctorArgs,
   buildShellRendererOrder,
@@ -10,6 +11,7 @@ import {
   buildX11SessionDesktopEntry,
   compareSemverTags,
   computeEffectiveUiScale,
+  decideInputPollSchedule,
   deriveUpdateCardState,
   isLauncherShellWindow,
   isValidBluetoothMac,
@@ -25,6 +27,7 @@ import {
   pushDesktopNotification,
   resolveActiveCompositor,
   resolveUpdateTargetPlan,
+  sanitizeGlassBlurPx,
   sanitizeWifiSsid,
   shouldFailoverSessionProcess,
   shouldMinimizeShellOnAppLaunch,
@@ -55,12 +58,12 @@ test('resolveActiveCompositor prefers labwc in Wayland auto mode and falls back 
 test('Wayland and X11 session desktop entries include valid FreeDesktop fields', () => {
   const wayland = buildWaylandSessionDesktopEntry('/usr/local/bin/buildslate-de-session');
   assert.match(wayland, /^\[Desktop Entry\]/m);
-  assert.match(wayland, /Name=BuildSlateDE \(v0\.7\.10 — Wayland\)/);
+  assert.match(wayland, /Name=BuildSlateDE \(v0\.7\.11 — Wayland\)/);
   assert.match(wayland, /Exec=\/usr\/local\/bin\/buildslate-de-session --wayland/);
   assert.match(wayland, /DesktopNames=BuildSlateDE;wlroots/);
 
   const x11 = buildX11SessionDesktopEntry('/usr/local/bin/buildslate-de-session');
-  assert.match(x11, /Name=BuildSlateDE \(v0\.7\.10 — X11 Fallback\)/);
+  assert.match(x11, /Name=BuildSlateDE \(v0\.7\.11 — X11 Fallback\)/);
   assert.match(x11, /Exec=\/usr\/local\/bin\/buildslate-de-session --x11/);
 });
 
@@ -243,9 +246,9 @@ test('isLauncherShellWindow & shouldMinimizeShellOnAppLaunch prevent black scree
 });
 
 test('compareSemverTags compares dotted version tags numerically', () => {
-  assert.equal(compareSemverTags('v0.7.10', '0.7.10'), 0);
-  assert.equal(compareSemverTags('v0.10.0', 'v0.7.10'), 1);
-  assert.equal(compareSemverTags('v0.6.2', 'v0.7.10'), -1);
+  assert.equal(compareSemverTags('v0.7.11', '0.7.11'), 0);
+  assert.equal(compareSemverTags('v0.10.0', 'v0.7.11'), 1);
+  assert.equal(compareSemverTags('v0.6.2', 'v0.7.11'), -1);
   assert.equal(compareSemverTags('v1.0.0', 'v0.9.9'), 1);
 });
 
@@ -300,22 +303,22 @@ test('pickUpdateReleaseAsset selects Linux tar.gz release asset or falls back cl
 });
 
 test('deriveUpdateCardState transitions Check Updates -> Install and Update with live progress bar', () => {
-  const idle = deriveUpdateCardState(null, null, '0.7.10');
+  const idle = deriveUpdateCardState(null, null, '0.7.11');
   assert.equal(idle.mode, 'check');
   assert.equal(idle.actionLabel, 'Check Updates');
   assert.equal(idle.progressPct, null);
   assert.equal(idle.disabled, false);
 
-  const checking = deriveUpdateCardState(null, { running: true, stage: 'checking', progressPct: 15 }, '0.7.10');
+  const checking = deriveUpdateCardState(null, { running: true, stage: 'checking', progressPct: 15 }, '0.7.11');
   assert.equal(checking.mode, 'busy');
   assert.equal(checking.actionLabel, 'Checking…');
   assert.equal(checking.progressPct, 15);
   assert.equal(checking.disabled, true);
 
   const found = deriveUpdateCardState(
-    { currentVersion: 'v0.7.10', latestVersion: 'v0.7.11', updateAvailable: true },
+    { currentVersion: 'v0.7.11', latestVersion: 'v0.7.12', updateAvailable: true },
     { ok: true, running: false, stage: 'checked' },
-    '0.7.10',
+    '0.7.11',
   );
   assert.equal(found.mode, 'install');
   assert.equal(found.actionLabel, 'Install and Update');
@@ -323,9 +326,9 @@ test('deriveUpdateCardState transitions Check Updates -> Install and Update with
   assert.equal(found.disabled, false);
 
   const downloading = deriveUpdateCardState(
-    { currentVersion: 'v0.7.10', latestVersion: 'v0.7.11', updateAvailable: true },
-    { ok: true, running: true, stage: 'downloading', progressPct: 44, latestVersion: 'v0.7.11' },
-    '0.7.10',
+    { currentVersion: 'v0.7.11', latestVersion: 'v0.7.12', updateAvailable: true },
+    { ok: true, running: true, stage: 'downloading', progressPct: 44, latestVersion: 'v0.7.12' },
+    '0.7.11',
   );
   assert.equal(downloading.mode, 'busy');
   assert.equal(downloading.actionLabel, 'Updating… 44%');
@@ -357,6 +360,84 @@ test('resolveUpdateTargetPlan always updates writable APP_DIR and guards system 
   assert.equal(rootOwnedOpt.needsElevation, true);
 });
 
+test('decideInputPollSchedule eliminates idle 60-165Hz rAF spinning while keeping input responsive', () => {
+  assert.equal(
+    decideInputPollSchedule({
+      connectedPads: 0,
+      hasPadActivity: false,
+      withinPadCooldown: false,
+      windowFocused: true,
+      kbDownCount: 0,
+      heldCount: 0,
+      mouseModeActive: false,
+      holdScrubbing: false,
+      oskListenActive: false,
+      hasActiveHolds: false,
+      launchedSessionActive: false,
+    }),
+    'none',
+  );
 
+  assert.equal(
+    decideInputPollSchedule({
+      connectedPads: 1,
+      hasPadActivity: false,
+      withinPadCooldown: false,
+      windowFocused: true,
+      kbDownCount: 0,
+      heldCount: 0,
+      mouseModeActive: false,
+      holdScrubbing: false,
+      oskListenActive: false,
+      hasActiveHolds: false,
+      launchedSessionActive: false,
+    }),
+    'idle-pad-timer',
+  );
 
+  assert.equal(
+    decideInputPollSchedule({
+      connectedPads: 1,
+      hasPadActivity: true,
+      withinPadCooldown: false,
+      windowFocused: true,
+      kbDownCount: 0,
+      heldCount: 0,
+      mouseModeActive: false,
+      holdScrubbing: false,
+      oskListenActive: false,
+      hasActiveHolds: false,
+      launchedSessionActive: false,
+    }),
+    'raf',
+  );
 
+  assert.equal(
+    decideInputPollSchedule({
+      connectedPads: 0,
+      hasPadActivity: false,
+      withinPadCooldown: false,
+      windowFocused: true,
+      kbDownCount: 1,
+      heldCount: 0,
+      mouseModeActive: false,
+      holdScrubbing: false,
+      oskListenActive: false,
+      hasActiveHolds: false,
+      launchedSessionActive: false,
+    }),
+    'raf',
+  );
+});
+
+test('sanitizeGlassBlurPx and buildBackgroundFilterValue prevent stacked menu blurs and default filter passes', () => {
+  assert.equal(sanitizeGlassBlurPx(22, false, false), 0);
+  assert.equal(sanitizeGlassBlurPx(10, true, false), 10);
+  assert.equal(sanitizeGlassBlurPx(28, true, false), 12);
+  assert.equal(sanitizeGlassBlurPx(10, true, true), 0);
+  assert.equal(sanitizeGlassBlurPx(0, true, false), 0);
+
+  assert.equal(buildBackgroundFilterValue({ blur: 0, brightness: 100, contrast: 100 }), 'none');
+  assert.equal(buildBackgroundFilterValue(null), 'none');
+  assert.equal(buildBackgroundFilterValue({ blur: 6, brightness: 95, contrast: 110 }), 'blur(6px) brightness(95%) contrast(110%)');
+});

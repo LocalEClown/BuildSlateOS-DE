@@ -1,4 +1,4 @@
-/* BuildSlateDE v0.7.10 — Native Linux Desktop Environment Shell Controller
+/* BuildSlateDE v0.7.11 — Native Linux Desktop Environment Shell Controller
  * Control Center mirrors Settings 2's exact 3-pane layout, card UI, and
  * controller/keyboard state machine (nav <-> nav-foot <-> cards <-> editing),
  * plus automatic in-app GitHub update launch + session relogin/restart.
@@ -66,7 +66,7 @@
   };
 
   function currentVersion() {
-    const raw = (state.session && state.session.version) || (window.LIBRARY && window.LIBRARY.version) || "0.7.10";
+    const raw = (state.session && state.session.version) || (window.LIBRARY && window.LIBRARY.version) || "0.7.11";
     return String(raw).replace(/^v/i, "");
   }
 
@@ -249,7 +249,7 @@
   }
 
   function getUpdateCardUiState() {
-    const ver = String(currentVersion() || "0.7.10").replace(/^v/i, "");
+    const ver = String(currentVersion() || "0.7.11").replace(/^v/i, "");
     const curTag = `v${ver}`;
     const upd = state.updateInfo || null;
     const ust = state.updateStatus || null;

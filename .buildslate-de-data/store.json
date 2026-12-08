@@ -190,7 +190,8 @@
       "customFontName": "",
       "fontWeight": 600,
       "dropShadow": true,
-      "glassBlur": 22
+      "glassBlur": 0,
+      "glassBlurCustomized": false
     },
     "widgets": {
       "showClock": true,

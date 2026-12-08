@@ -1,6 +1,6 @@
 {
   "name": "BuildSlateDE",
-  "description": "Native 10-foot Linux Wayland/X11 Desktop Environment v0.7.10 with Desktop Control Center, Window Overview, Lock Screen, Notification Center, and controller-native game and app shell.",
+  "description": "Native 10-foot Linux Wayland/X11 Desktop Environment v0.7.11 with Desktop Control Center, Window Overview, Lock Screen, Notification Center, and controller-native game and app shell.",
   "requestFramePermissions": [],
   "majorCapabilities": []
 }

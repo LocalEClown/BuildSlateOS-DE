@@ -95,7 +95,7 @@ export function buildWaylandSessionDesktopEntry(execPath = '/usr/local/bin/build
   const safeExec = execPath.replace(/[\r\n]/g, '').trim() || '/usr/local/bin/buildslate-de-session';
   return [
     '[Desktop Entry]',
-    'Name=BuildSlateDE (v0.7.10 — Wayland)',
+    'Name=BuildSlateDE (v0.7.11 — Wayland)',
     'Comment=Native 10-foot Linux gaming & living-room desktop environment',
     `Exec=${safeExec} --wayland`,
     `TryExec=${safeExec}`,
@@ -110,7 +110,7 @@ export function buildX11SessionDesktopEntry(execPath = '/usr/local/bin/buildslat
   const safeExec = execPath.replace(/[\r\n]/g, '').trim() || '/usr/local/bin/buildslate-de-session';
   return [
     '[Desktop Entry]',
-    'Name=BuildSlateDE (v0.7.10 — X11 Fallback)',
+    'Name=BuildSlateDE (v0.7.11 — X11 Fallback)',
     'Comment=Native 10-foot Linux desktop environment over X11/Openbox',
     `Exec=${safeExec} --x11`,
     `TryExec=${safeExec}`,
@@ -200,7 +200,7 @@ export function pushDesktopNotification(
 ): { list: DesktopNotification[]; shouldPopToast: boolean; created: DesktopNotification } {
   const created: DesktopNotification = {
     id: input.id || `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    app: String(input.app || 'BuildSlateDE (v0.7.10)').slice(0, 48),
+    app: String(input.app || 'BuildSlateDE (v0.7.11)').slice(0, 48),
     title: String(input.title || 'Notification').slice(0, 120),
     body: String(input.body || '').slice(0, 320),
     urgency: input.urgency === 'critical' || input.urgency === 'low' ? input.urgency : 'normal',
@@ -690,7 +690,7 @@ export function deriveUpdateCardState(
   updateStatus: UpdateRuntimeStatus | null | undefined,
   currentVersion: string,
 ): UpdateCardUiState {
-  const ver = String(currentVersion || '0.7.10').replace(/^v/i, '');
+  const ver = String(currentVersion || '0.7.11').replace(/^v/i, '');
   const curTag = `v${ver}`;
   const upd = updateInfo || null;
   const ust = updateStatus || null;
@@ -807,6 +807,68 @@ export function resolveUpdateTargetPlan(input: UpdateTargetPlanInput): UpdateTar
   };
 }
 
+export interface InputPollScheduleInput {
+  connectedPads: number;
+  hasPadActivity: boolean;
+  withinPadCooldown: boolean;
+  windowFocused: boolean;
+  kbDownCount: number;
+  heldCount: number;
+  mouseModeActive: boolean;
+  holdScrubbing: boolean;
+  oskListenActive: boolean;
+  hasActiveHolds: boolean;
+  launchedSessionActive: boolean;
+}
 
+export type InputPollMode = 'none' | 'idle-pad-timer' | 'raf';
 
+export function decideInputPollSchedule(input: InputPollScheduleInput): InputPollMode {
+  const pads = Math.max(0, Number(input.connectedPads) || 0);
+  const activeSignals =
+    Boolean(input.mouseModeActive)
+    || Boolean(input.holdScrubbing)
+    || Boolean(input.oskListenActive)
+    || Boolean(input.hasActiveHolds)
+    || (input.windowFocused && (input.kbDownCount > 0 || input.heldCount > 0));
 
+  if (activeSignals) {
+    return 'raf';
+  }
+  if (pads > 0) {
+    if (input.hasPadActivity || input.withinPadCooldown) {
+      return 'raf';
+    }
+    if (input.windowFocused || input.launchedSessionActive) {
+      return 'idle-pad-timer';
+    }
+    return 'idle-pad-timer';
+  }
+  return 'none';
+}
+
+export function sanitizeGlassBlurPx(
+  rawBlur: unknown,
+  customized: boolean,
+  modalOpen: boolean,
+): number {
+  if (modalOpen) return 0;
+  const n = Number(rawBlur);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  if (!customized && n === 22) return 0;
+  return Math.max(0, Math.min(12, Math.round(n)));
+}
+
+export function buildBackgroundFilterValue(bg: {
+  blur?: unknown;
+  brightness?: unknown;
+  contrast?: unknown;
+} | null | undefined): string {
+  const blur = Math.max(0, Math.min(40, Number(bg?.blur ?? 0) || 0));
+  const bright = Math.max(20, Math.min(200, Number(bg?.brightness ?? 100) || 100));
+  const contrast = Math.max(20, Math.min(200, Number(bg?.contrast ?? 100) || 100));
+  if (blur === 0 && bright === 100 && contrast === 100) {
+    return 'none';
+  }
+  return `blur(${blur}px) brightness(${bright}%) contrast(${contrast}%)`;
+}

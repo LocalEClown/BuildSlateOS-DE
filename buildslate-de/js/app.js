@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.10 application runtime */
+/* Main BuildSlateDE v0.7.11 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
 
@@ -600,12 +600,52 @@
   }
 
   let activeUiScale = 0.85;
+  let lastAppliedZoom = "";
+
+  function computeEffectiveGlassBlurPx() {
+    if (document.body && document.body.classList.contains("modal-backdrop-open")) return 0;
+    const tp = (ui && ui.typography) || {};
+    const customized = Boolean(tp.glassBlurCustomized);
+    const raw = tp.glassBlur;
+    if (!customized && (raw === undefined || raw === null || Number(raw) === 22)) return 0;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return 0;
+    return Math.max(0, Math.min(12, Math.round(n)));
+  }
+
+  function syncGlassBlurVars() {
+    const root = document.documentElement;
+    const glassPx = computeEffectiveGlassBlurPx();
+    root.style.setProperty("--glass-blur", glassPx + "px");
+    root.style.setProperty("--glass-filter", glassPx > 0 ? `blur(${glassPx}px)` : "none");
+  }
+
+  function computeBackgroundFilterValue(bg) {
+    const b = Math.max(0, Math.min(40, Number(bg && bg.blur) || 0));
+    const br = Math.max(20, Math.min(160, bg && bg.brightness !== undefined ? Number(bg.brightness) : 100));
+    const ct = Math.max(40, Math.min(160, bg && bg.contrast !== undefined ? Number(bg.contrast) : 100));
+    if (b === 0 && br === 100 && ct === 100) return "none";
+    return `blur(${b}px) brightness(${br}%) contrast(${ct}%)`;
+  }
+
+  function isMenuVideoSuspended() {
+    return Boolean(
+      document.hidden
+      || holdScrubbing
+      || launchedSession
+      || (document.body && document.body.classList.contains("modal-backdrop-open"))
+    );
+  }
 
   function applyStyles() {
     const root = document.documentElement;
     activeUiScale = computeUiScaleValue();
     root.style.setProperty("--ui-scale", String(activeUiScale));
-    root.style.zoom = String(activeUiScale);
+    const nextZoom = String(activeUiScale);
+    if (nextZoom !== lastAppliedZoom) {
+      lastAppliedZoom = nextZoom;
+      root.style.zoom = nextZoom;
+    }
     root.dataset.theme = ui.theme || "dark";
     root.style.setProperty("--accent", ui.accentColor || "#6ee7ff");
     root.style.setProperty("--accent2", ui.highlightColor || "#a855f7");
@@ -626,6 +666,7 @@
     root.style.setProperty("--bg-dim", (ui.background.dimmer / 100).toFixed(2));
     root.style.setProperty("--bg-bright", ui.background.brightness + "%");
     root.style.setProperty("--bg-contrast", ui.background.contrast + "%");
+    root.style.setProperty("--bg-filter", computeBackgroundFilterValue(ui.background));
 
     ensureCustomFontLoaded();
     let fontStack = 'system-ui, -apple-system, "Segoe UI", sans-serif';
@@ -636,7 +677,7 @@
     }
     root.style.setProperty("--font-main", fontStack);
     root.style.setProperty("--font-weight", String(ui.typography.fontWeight || 600));
-    root.style.setProperty("--glass-blur", (ui.typography.glassBlur || 20) + "px");
+    syncGlassBlurVars();
     document.body.classList.toggle("text-shadow-on", Boolean(ui.typography.dropShadow));
 
     // Apply HUD positioning & visibility
@@ -697,7 +738,8 @@
     v.muted = true;
     v.loop = true;
     v.src = url;
-    v.play().catch(() => {});
+    if (!isMenuVideoSuspended()) v.play().catch(() => {});
+    else v.pause();
   }
 
   function showBackdrop(it, forceRefresh) {
@@ -749,7 +791,8 @@
           hv.muted = true;
           hv.loop = true;
           hv.src = safeMediaUrl(heroUrl);
-          hv.play().catch(() => {});
+          if (!isMenuVideoSuspended()) hv.play().catch(() => {});
+          else hv.pause();
         }
       } else {
         clearHeroVid();
@@ -803,6 +846,10 @@
   }
 
   /* ---------- Clock & Status Widgets ---------- */
+  let lastClockTimeText = "";
+  let lastClockDateText = "";
+  let lastStatusIconKey = "";
+
   function tickClock() {
     const clockEl = $("#clock-time");
     const dateEl = $("#clock-date");
@@ -813,15 +860,23 @@
     const now = new Date();
     if (clockEl) {
       clockEl.classList.toggle("hidden", !wg.showClock);
-      clockEl.textContent = now.toLocaleTimeString([], {
+      const nextTime = now.toLocaleTimeString([], {
         hour: "2-digit",
         minute: "2-digit",
         hour12: !wg.clock24h,
       });
+      if (nextTime !== lastClockTimeText) {
+        lastClockTimeText = nextTime;
+        clockEl.textContent = nextTime;
+      }
     }
     if (dateEl) {
       dateEl.classList.toggle("hidden", !wg.showDate);
-      dateEl.textContent = now.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+      const nextDate = now.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+      if (nextDate !== lastClockDateText) {
+        lastClockDateText = nextDate;
+        dateEl.textContent = nextDate;
+      }
     }
     renderStatusIcons();
   }
@@ -830,13 +885,16 @@
     const box = $("#status-icons");
     if (!box) return;
     const wg = ui.widgets;
+    const sfxOn = ui.audio.enableSfx || ui.audio.enableMusic;
+    const key = `${Boolean(wg.showStatusIcons)}:${gamepadCount}:${Boolean(sfxOn)}`;
+    if (key === lastStatusIconKey && (box.childElementCount > 0 || !wg.showStatusIcons)) return;
+    lastStatusIconKey = key;
     box.classList.toggle("hidden", !wg.showStatusIcons);
     if (!wg.showStatusIcons) return;
 
     const padIcon = gamepadCount > 0
       ? `<span class="st-icon active" title="Controller connected (${gamepadCount})"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="20" height="10" rx="5"/><path d="M7 12h4M9 10v4"/><circle cx="15.5" cy="13" r="1"/><circle cx="17.5" cy="11" r="1"/></svg></span>`
       : "";
-    const sfxOn = ui.audio.enableSfx || ui.audio.enableMusic;
     const soundBtn = `<button type="button" id="st-mute-btn" class="st-icon-btn ${sfxOn ? "active" : ""}" title="${sfxOn ? "Mute Launcher Audio" : "Unmute Launcher Audio"}" aria-label="Toggle Launcher Audio">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5L6 9H2v6h4l5 4V5z"/>${sfxOn ? '<path d="M15.5 8.5a5 5 0 010 7M19 5a10 10 0 010 14"/>' : '<path d="M22 9l-6 6M16 9l6 6"/>'}</svg>
     </button>`;
@@ -5583,12 +5641,13 @@
               const vid = document.createElement("video");
               vid.className = "art art-vid";
               vid.src = safeMediaUrl(it.grid);
-              vid.autoplay = true;
+              const suspendVid = isMenuVideoSuspended() || (ui.homeShelfAnim === "focused" && !isFocused);
+              vid.autoplay = !suspendVid;
               vid.loop = true;
               vid.muted = true;
               vid.playsInline = true;
               vid.preload = "metadata";
-              if (ui.homeShelfAnim === "focused" && !isFocused) {
+              if (suspendVid) {
                 vid.pause();
               }
               frame.prepend(vid);
@@ -6814,7 +6873,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.10";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.11";
     return {
       mode: "check",
       label: "System Update",
@@ -7781,12 +7840,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.10"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.10"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.11"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.11"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.10";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.11";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -7801,7 +7860,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.10"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.11"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -8224,7 +8283,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.10");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.11");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -9302,6 +9361,7 @@
       });
     }
     toast("Press any controller button to bind (Esc cancels)");
+    wakeInputLoop("osk-listen");
     if (zone === "settings") renderActiveSettings();
   }
 
@@ -9548,6 +9608,7 @@
         badge.classList.remove("off");
       }
     }
+    if (mouseModeActive) wakeInputLoop("mouse-mode");
   }
 
   async function checkSteamSilentConfigPrompt(force = false) {
@@ -13778,6 +13839,7 @@
       return;
     }
     if (a) { e.preventDefault(); dispatch(a, false); }
+    wakeInputLoop("keydown");
   });
 
   window.addEventListener("keyup", (e) => {
@@ -13798,6 +13860,7 @@
     } else if (a === "grabAction") {
       endHold("move");
     }
+    wakeInputLoop("keyup");
   });
 
   window.addEventListener("blur", () => {
@@ -13812,20 +13875,162 @@
       holdScrubbing = false;
       document.body.classList.remove("hold-scrubbing");
     }
+    wakeInputLoop("blur");
+  });
+
+  window.addEventListener("focus", () => {
+    wakeInputLoop("focus");
   });
 
   window.addEventListener("pointermove", (e) => {
     if (typeof document.hasFocus === "function" && !document.hasFocus()) return;
-    document.body.classList.remove("pad-active");
-    if (zone === "rows" && !window.LiveEditor.isActive() && !window.FileBrowser.isOpen()) {
-      if (e.clientY <= 36) document.body.classList.add("top-hover");
-      else if (e.clientY > 110) document.body.classList.remove("top-hover");
-    } else {
+    if (document.body.classList.contains("pad-active")) {
+      document.body.classList.remove("pad-active");
+    }
+    const allowTopHover = zone === "rows" && !window.LiveEditor.isActive() && !window.FileBrowser.isOpen();
+    if (allowTopHover) {
+      if (e.clientY <= 36) {
+        if (!document.body.classList.contains("top-hover")) document.body.classList.add("top-hover");
+      } else if (e.clientY > 110) {
+        if (document.body.classList.contains("top-hover")) document.body.classList.remove("top-hover");
+      }
+    } else if (document.body.classList.contains("top-hover")) {
       document.body.classList.remove("top-hover");
     }
   });
 
   let lastPadPollAt = 0;
+  let padPollRafId = 0;
+  let padPollTimerId = 0;
+  let lastPadActivityAt = 0;
+  let currentInputPollMode = "none";
+  const lastPadAxesSnapshot = new Map();
+  const INPUT_IDLE_COOLDOWN_MS = 600;
+  const IDLE_PAD_POLL_MS = 55;
+
+  const MODAL_PERF_ROOT_IDS = [
+    "settings", "settings2", "devmode-modal", "gd-modal", "fb-modal", "list-modal", "name-modal",
+    "card-modal", "row-modal", "ct-modal", "add-app-modal", "prepare-card-modal", "storefront-modal",
+    "sf-drive-modal", "downloads-modal", "confirm-action-modal", "steamcmd-modal", "vpn-setup-modal",
+    "sf-oauth-modal", "jingles-modal", "custom-tab-modal", "osk-modal", "power-modal", "de-hub-modal",
+    "de-windows-modal", "guide-overlay", "de-lock-screen", "launch-active-overlay", "edit-drawer",
+  ];
+  let lastModalBackdropOpen = null;
+  let modalPerfObserver = null;
+
+  function isAnyModalPerfOpen() {
+    for (let i = 0; i < MODAL_PERF_ROOT_IDS.length; i++) {
+      const el = document.getElementById(MODAL_PERF_ROOT_IDS[i]);
+      if (el && !el.classList.contains("hidden")) return true;
+    }
+    return false;
+  }
+
+  function syncModalBackdropPerfState() {
+    const modalOpen = isAnyModalPerfOpen();
+    if (modalOpen !== lastModalBackdropOpen) {
+      lastModalBackdropOpen = modalOpen;
+      document.body.classList.toggle("modal-backdrop-open", modalOpen);
+      if (modalOpen) clearTimeout(vidTimer);
+      syncGlassBlurVars();
+    }
+    setBackgroundVideosPaused(isMenuVideoSuspended());
+  }
+
+  function initModalPerfObserver() {
+    if (modalPerfObserver || typeof MutationObserver !== "function") return;
+    modalPerfObserver = new MutationObserver(() => syncModalBackdropPerfState());
+    MODAL_PERF_ROOT_IDS.forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) modalPerfObserver.observe(el, { attributes: true, attributeFilter: ["class"] });
+    });
+    syncModalBackdropPerfState();
+  }
+
+  function clearScheduledPadPoll() {
+    if (padPollRafId) {
+      cancelAnimationFrame(padPollRafId);
+      padPollRafId = 0;
+    }
+    if (padPollTimerId) {
+      clearTimeout(padPollTimerId);
+      padPollTimerId = 0;
+    }
+  }
+
+  function scheduleNextPadPoll(mode) {
+    clearScheduledPadPoll();
+    currentInputPollMode = mode;
+    window.__BUILDSLATE_INPUT_MODE = mode;
+    if (mode === "raf") {
+      padPollRafId = requestAnimationFrame(pollPad);
+    } else if (mode === "idle-pad-timer") {
+      padPollTimerId = setTimeout(() => pollPad(performance.now()), IDLE_PAD_POLL_MS);
+    }
+  }
+
+  function wakeInputLoop(reason = "") {
+    if (reason && reason !== "idle-check" && reason !== "boot" && reason !== "blur") {
+      lastPadActivityAt = performance.now();
+    }
+    clearScheduledPadPoll();
+    currentInputPollMode = "raf";
+    window.__BUILDSLATE_INPUT_MODE = "raf";
+    padPollRafId = requestAnimationFrame(pollPad);
+  }
+
+  function detectRawPadActivity(pads) {
+    let anyMoved = false;
+    const seenIndices = new Set();
+    for (const p of pads) {
+      if (!p) continue;
+      seenIndices.add(p.index);
+      const btns = p.buttons || [];
+      for (let i = 0; i < btns.length; i++) {
+        const b = btns[i];
+        if (b && (b.pressed || (typeof b.value === "number" && b.value > 0.35))) {
+          anyMoved = true;
+          break;
+        }
+      }
+      const axes = p.axes || [];
+      const prevAxes = lastPadAxesSnapshot.get(p.index) || [];
+      const currAxes = new Array(axes.length);
+      for (let i = 0; i < axes.length; i++) {
+        const v = typeof axes[i] === "number" && Number.isFinite(axes[i]) ? axes[i] : 0;
+        currAxes[i] = v;
+        if (!anyMoved) {
+          if (i < 4 && Math.abs(v) > 0.14) anyMoved = true;
+          else if (prevAxes.length > i && Math.abs(v - prevAxes[i]) > 0.035) anyMoved = true;
+        }
+      }
+      lastPadAxesSnapshot.set(p.index, currAxes);
+    }
+    for (const idx of Array.from(lastPadAxesSnapshot.keys())) {
+      if (!seenIndices.has(idx)) lastPadAxesSnapshot.delete(idx);
+    }
+    return anyMoved;
+  }
+
+  function decideInputPollMode(now, connectedPads, anyRawActivity, testerListening = false) {
+    if (
+      mouseModeActive
+      || Boolean(oskListenKey)
+      || Boolean(testerListening)
+      || kbDown.size > 0
+      || Object.keys(held).length > 0
+      || Boolean(selectHoldStartedAt > 0 || menuBHoldStartedAt > 0 || isHolding("edit") || isHolding("move"))
+      || anyRawActivity
+    ) {
+      lastPadActivityAt = now;
+      return "raf";
+    }
+    if (lastPadActivityAt > 0 && (now - lastPadActivityAt) < INPUT_IDLE_COOLDOWN_MS) {
+      return "raf";
+    }
+    return connectedPads > 0 ? "idle-pad-timer" : "none";
+  }
+
   function findScrollableUnderCursor(x, y) {
     let el = document.elementFromPoint(x, y);
     while (el && el !== document.body && el !== document.documentElement) {
@@ -13838,7 +14043,10 @@
     return null;
   }
 
-  function pollPad(now) {
+  function pollPad(nowArg) {
+    padPollRafId = 0;
+    padPollTimerId = 0;
+    const now = typeof nowArg === "number" ? nowArg : performance.now();
     const dtMs = lastPadPollAt > 0 ? Math.min(64, Math.max(4, now - lastPadPollAt)) : 16;
     lastPadPollAt = now;
 
@@ -13848,6 +14056,7 @@
       gamepadCount = connected;
       renderStatusIcons();
     }
+    const rawPadActivity = connected > 0 ? detectRawPadActivity(pads) : false;
 
     const gpCfg = ui.gamepad || window.LauncherState.defaultUiConfig().gamepad;
     const dpadOn = gpCfg.dpadEnabled !== false;
@@ -14155,8 +14364,9 @@
       if (holdScrubbing) {
         holdScrubbing = false;
         document.body.classList.remove("hold-scrubbing");
+        setBackgroundVideosPaused(isMenuVideoSuspended());
       }
-      requestAnimationFrame(pollPad);
+      scheduleNextPadPoll(decideInputPollMode(now, connected, rawPadActivity, Boolean(testerOpen && window.ControllerTester.isListening())));
       return;
     }
 
@@ -14235,7 +14445,7 @@
         delete held.__mouseBack;
       }
 
-      requestAnimationFrame(pollPad);
+      scheduleNextPadPoll(decideInputPollMode(now, connected, rawPadActivity, Boolean(testerOpen && window.ControllerTester.isListening())));
       return;
     }
     mouseClickLast = false;
@@ -14336,20 +14546,22 @@
     if (nextScrubbing !== holdScrubbing) {
       holdScrubbing = nextScrubbing;
       document.body.classList.toggle("hold-scrubbing", holdScrubbing);
-      if (!launchedSession) setBackgroundVideosPaused(holdScrubbing);
+      setBackgroundVideosPaused(isMenuVideoSuspended());
     }
 
-    requestAnimationFrame(pollPad);
+    scheduleNextPadPoll(decideInputPollMode(now, connected, rawPadActivity || anyPadDown, Boolean(testerOpen && window.ControllerTester.isListening())));
   }
 
   window.addEventListener("gamepadconnected", () => {
     gamepadCount = Array.from(navigator.getGamepads ? navigator.getGamepads() : []).filter(Boolean).length;
     renderStatusIcons();
     toast("Controller connected");
+    wakeInputLoop("gamepadconnected");
   });
   window.addEventListener("gamepaddisconnected", () => {
     gamepadCount = Array.from(navigator.getGamepads ? navigator.getGamepads() : []).filter(Boolean).length;
     renderStatusIcons();
+    wakeInputLoop("gamepaddisconnected");
   });
 
   function bindStaticButtons() {
@@ -15167,9 +15379,20 @@
         positionTracks();
       }
     });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        clearS2AnimPreviewPlayback();
+        setBackgroundVideosPaused(true);
+      } else {
+        syncModalBackdropPerfState();
+        syncS2AnimPreview(false);
+        wakeInputLoop("visibilitychange");
+      }
+    });
+    initModalPerfObserver();
     runSplash();
     setTimeout(() => checkSteamSilentConfigPrompt(false), 3200);
-    requestAnimationFrame(pollPad);
+    pollPad(performance.now());
   }
 
   boot();

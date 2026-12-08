@@ -907,7 +907,7 @@
             </select>
           </div>
           <label class="ed-check"><input id="tp-shadow" type="checkbox" ${tp.dropShadow ? "checked" : ""}> Text Drop Shadow</label>
-          ${sliderHtml("tp-glass", "Glassmorphism Blur", tp.glassBlur, 0, 36, 1, "px")}
+          ${sliderHtml("tp-glass", "Glassmorphism Blur", Math.min(12, Number(tp.glassBlur) || 0), 0, 12, 1, "px")}
         </div>
         <div class="ed-section">
           <div class="ed-sec-title">Top Status Bar Widgets</div>
@@ -963,7 +963,10 @@
       });
       $("#tp-weight").addEventListener("change", (e) => commit((u) => { u.typography.fontWeight = Number(e.target.value); }));
       $("#tp-shadow").addEventListener("change", (e) => commit((u) => { u.typography.dropShadow = e.target.checked; }));
-      bindSlider("tp-glass", (v) => (ui.typography.glassBlur = v), "px");
+      bindSlider("tp-glass", (v) => {
+        ui.typography.glassBlur = Math.max(0, Math.min(12, v));
+        ui.typography.glassBlurCustomized = true;
+      }, "px");
 
       $("#wg-clock").addEventListener("change", (e) => commit((u) => { u.widgets.showClock = e.target.checked; }));
       $("#wg-24h").addEventListener("change", (e) => commit((u) => { u.widgets.clock24h = e.target.checked; }));

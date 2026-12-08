@@ -32,9 +32,9 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.7.10-${{ github.run_number }}
-          name: BuildSlateDE v0.7.10 (Automated Release)
-          body: "Automated release from BuildSlateDE Google AI Studio export (v0.7.10)."
+          tag_name: v0.7.11-${{ github.run_number }}
+          name: BuildSlateDE v0.7.11 (Automated Release)
+          body: "Automated release from BuildSlateDE Google AI Studio export (v0.7.11)."
           files: buildslate-de-linux.tar.gz
           generate_release_notes: true
         env:

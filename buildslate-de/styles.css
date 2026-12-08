@@ -20,7 +20,9 @@
   --bg-dim: 0.48;
   --bg-bright: 100%;
   --bg-contrast: 100%;
+  --bg-filter: none;
   --glass-blur: 0px;
+  --glass-filter: none;
   --font-main: system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-weight: 600;
 }
@@ -128,10 +130,10 @@ button { background: none; border: none; cursor: pointer; }
   position: fixed; top: 88px; left: 50%;
   transform: translate(-50%, -18px);
   padding: 12px 24px; border-radius: 999px;
-  background: var(--panel); color: var(--fg); border: 1px solid var(--glass-b);
-  backdrop-filter: blur(var(--glass-blur));
+  background: var(--panel-solid); color: var(--fg); border: 1px solid var(--glass-b);
+  backdrop-filter: var(--glass-filter, none);
   font-size: 15px; opacity: 0; pointer-events: none;
-  transition: all .25s ease; z-index: 120;
+  transition: opacity .25s ease, transform .25s ease; z-index: 120;
 }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 
@@ -185,7 +187,7 @@ button { background: none; border: none; cursor: pointer; }
   width: calc(100% + 48px); height: calc(100% + 48px);
   background-size: cover; background-position: center; object-fit: cover;
   opacity: 0; transition: opacity .75s ease;
-  filter: blur(var(--bg-blur)) brightness(var(--bg-bright)) contrast(var(--bg-contrast));
+  filter: var(--bg-filter, none);
 }
 #bg .hero.on, #bg .hero-vid.on, #bg-custom-img.on, #bgvid.on { opacity: 1; }
 #scrim {
@@ -274,8 +276,8 @@ body.filter-peek:not(.menu-open):not(.edit-mode):not(.top-hover) #top {
 .chip {
   padding: 7px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 600;
   color: var(--fg2); background: var(--glass); border: 1px solid var(--glass-b);
-  backdrop-filter: blur(var(--glass-blur));
-  transition: all .18s ease; white-space: nowrap; flex-shrink: 0;
+  backdrop-filter: var(--glass-filter, none);
+  transition: color .18s ease, border-color .18s ease, background-color .18s ease; white-space: nowrap; flex-shrink: 0;
 }
 .chip:hover { color: var(--fg); border-color: var(--accent); }
 .chip.active { background: var(--accent); border-color: transparent; color: #090c12; font-weight: 700; }
@@ -296,7 +298,7 @@ body.filter-peek:not(.menu-open):not(.edit-mode):not(.top-hover) #top {
 .st-icon, .st-icon-btn {
   width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
   background: var(--glass); border: 1px solid var(--glass-b); color: var(--fg2);
-  backdrop-filter: blur(var(--glass-blur)); flex-shrink: 0;
+  backdrop-filter: var(--glass-filter, none); flex-shrink: 0;
 }
 .st-icon.active, .st-icon-btn.active { color: var(--accent); }
 .st-icon svg, .st-icon-btn svg { width: 17px; height: 17px; }
@@ -305,8 +307,8 @@ body.filter-peek:not(.menu-open):not(.edit-mode):not(.top-hover) #top {
   display: inline-flex; align-items: center; gap: 7px;
   height: 38px; padding: 0 13px; border-radius: 11px;
   background: var(--glass); border: 1px solid var(--glass-b);
-  backdrop-filter: blur(var(--glass-blur));
-  color: var(--fg); font-size: 14px; font-weight: 600; transition: all .18s ease;
+  backdrop-filter: var(--glass-filter, none);
+  color: var(--fg); font-size: 14px; font-weight: 600; transition: border-color .18s ease, background-color .18s ease, color .18s ease;
 }
 .top-icon-btn svg { width: 17px; height: 17px; }
 .top-icon-btn:hover { border-color: var(--accent); }
@@ -424,7 +426,7 @@ body.single-row-mode .shelf-head {
 .row-track {
   display: flex; gap: var(--card-gap); align-items: flex-start;
   transition: transform .18s cubic-bezier(.22, 1, .36, 1), opacity .22s ease;
-  will-change: transform, opacity; padding: 14px 0 18px;
+  padding: 14px 0 18px;
 }
 .row-grid {
   display: grid;
@@ -477,12 +479,13 @@ body.single-row-mode .shelf-head {
     transform .22s cubic-bezier(.16, 1, .3, 1),
     translate .24s cubic-bezier(.22, 1, .36, 1),
     opacity .22s ease;
-  will-change: transform, translate;
 }
 body.hold-scrubbing .row-track {
   transition: transform 0.088s linear, opacity .22s ease;
+  will-change: transform;
 }
 body.hold-scrubbing .tile {
+  will-change: transform;
   transition:
     transform 0.088s linear,
     translate 0.12s linear,
@@ -491,6 +494,7 @@ body.hold-scrubbing .tile {
 .tile.focus {
   opacity: 1;
   transform: scale(var(--focus-scale));
+  will-change: transform;
   z-index: 4;
 }
 body.card-grabbing .tile:not(.grabbed) {
@@ -555,8 +559,8 @@ body.card-grabbing .tile:not(.grabbed) {
 .tile .badge {
   position: absolute; z-index: 2; top: 10px; left: 10px;
   font-size: 10px; letter-spacing: .12em; text-transform: uppercase; font-weight: 700;
-  padding: 3px 8px; border-radius: 6px; background: rgba(0,0,0,.5); color: #fff;
-  backdrop-filter: blur(6px);
+  padding: 3px 8px; border-radius: 6px; background: rgba(9, 12, 18, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.14); color: #fff;
 }
 .tile.app .badge { color: var(--accent); }
 .tile .star {
@@ -580,10 +584,9 @@ body.edit-mode .tile .star { top: 34px; right: 10px; }
   display: inline-flex; align-items: center; gap: 5px;
   font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
   padding: 4px 8px; border-radius: 6px;
-  background: rgba(9, 12, 18, 0.82);
+  background: rgba(9, 12, 18, 0.88);
   border: 1px solid color-mix(in srgb, var(--accent) 45%, rgba(255,255,255,.16));
   color: var(--accent);
-  backdrop-filter: blur(6px);
 }
 
 .tile .name {
@@ -609,8 +612,7 @@ body.edit-mode .tile .star { top: 34px; right: 10px; }
   position: absolute; inset: 0; z-index: 16;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 12px;
-  background: rgba(9, 12, 18, 0.78);
-  backdrop-filter: blur(8px);
+  background: rgba(9, 12, 18, 0.88);
   border-radius: inherit;
   pointer-events: none;
   opacity: 0;
@@ -690,8 +692,8 @@ body.edit-mode .tile .star { top: 34px; right: 10px; }
 /* ---------- Dim Overlay & Dock ---------- */
 #dim {
   position: fixed; inset: 0; z-index: 10;
-  background: rgba(0, 0, 0, 0.42); backdrop-filter: blur(4px);
-  opacity: 0; pointer-events: none; transition: opacity .38s ease;
+  background: rgba(0, 0, 0, 0.56);
+  opacity: 0; pointer-events: none; transition: opacity .32s ease;
 }
 :root[data-theme="light"] #dim { background: rgba(30, 36, 60, 0.24); }
 body.menu-open #dim,
@@ -702,7 +704,7 @@ body.dock-open #dim { opacity: 1; }
   transform: translate(calc(-50% + var(--hud-x, 0px)), var(--hud-y, 0px));
   z-index: 15; display: flex; gap: 14px; align-items: center;
   padding: 12px 20px; border-radius: 30px;
-  background: var(--glass); backdrop-filter: blur(var(--glass-blur));
+  background: var(--glass); backdrop-filter: var(--glass-filter, none);
   border: 1px solid var(--glass-b); box-shadow: 0 18px 50px rgba(0,0,0,.24);
   transition: transform .42s cubic-bezier(.2,.8,.2,1);
 }
@@ -768,8 +770,8 @@ body.edit-mode #ui { padding-right: 392px; }
 #edit-drawer {
   position: fixed; top: 82px; right: 20px; bottom: 20px; width: 368px; z-index: 30;
   display: flex; flex-direction: column; border-radius: 20px;
-  background: var(--panel); border: 1px solid var(--glass-b);
-  backdrop-filter: blur(26px); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  background: var(--panel-solid); border: 1px solid var(--glass-b);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.52);
   overflow: hidden;
 }
 .ed-toolbar { padding: 14px 16px 10px; border-bottom: 1px solid var(--glass-b); display: flex; flex-direction: column; gap: 8px; }
@@ -804,7 +806,7 @@ body.edit-mode #ui { padding-right: 392px; }
 .ed-mini, .ed-btn {
   padding: 6px 11px; border-radius: 8px; font-size: 12px; font-weight: 600;
   background: var(--glass); border: 1px solid var(--glass-b); color: var(--fg);
-  transition: all .15s ease;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease, transform .15s ease;
 }
 .ed-btn { padding: 9px 14px; font-size: 13px; }
 .ed-mini:hover, .ed-btn:hover { border-color: var(--accent); }
@@ -844,7 +846,11 @@ body.edit-mode #ui { padding-right: 392px; }
 #settings, .overlay {
   position: fixed; inset: 0; z-index: 60;
   display: grid; place-items: center;
-  background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(18px);
+  background: rgba(5, 7, 13, 0.72);
+}
+:root[data-theme="light"] #settings,
+:root[data-theme="light"] .overlay {
+  background: rgba(15, 20, 34, 0.42);
 }
 .panel {
   width: min(640px, 92vw); max-height: 86vh; overflow-y: auto;
@@ -1237,9 +1243,8 @@ body.edit-mode #ui { padding-right: 392px; }
 .gd-source-tag {
   padding: 7px 14px;
   border-radius: 999px;
-  background: rgba(16, 20, 30, 0.72);
+  background: rgba(16, 20, 30, 0.88);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  backdrop-filter: blur(12px);
   color: #f8fafc;
   font-size: 13px;
   font-weight: 600;
@@ -1296,9 +1301,8 @@ body.edit-mode #ui { padding-right: 392px; }
   gap: 18px;
   padding: 14px 18px;
   border-radius: 16px;
-  background: var(--glass);
+  background: color-mix(in srgb, var(--panel-solid) 86%, var(--glass));
   border: 1px solid var(--glass-b);
-  backdrop-filter: blur(var(--glass-blur));
 }
 .gd-play-btn {
   display: inline-flex;
@@ -2014,10 +2018,9 @@ body.edit-mode #ui { padding-right: 392px; }
   gap: 14px;
   padding: 12px 20px;
   border-radius: 16px;
-  background: var(--panel);
+  background: var(--panel-solid);
   border: 1px solid var(--accent);
   box-shadow: 0 20px 54px rgba(0, 0, 0, 0.65);
-  backdrop-filter: blur(var(--glass-blur));
 }
 .select-exit-ring {
   position: relative;
@@ -2192,8 +2195,7 @@ body.launching-mode #dock {
   position: fixed;
   inset: 0;
   z-index: 10002;
-  background: rgba(5, 7, 12, 0.72);
-  backdrop-filter: blur(14px);
+  background: rgba(5, 7, 12, 0.76);
   display: flex;
   justify-content: flex-end;
   transition: opacity .22s ease;
@@ -3033,10 +3035,9 @@ body.launching-mode #dock {
   max-width: 380px;
   padding: 12px 18px;
   border-radius: 14px;
-  background: var(--panel);
+  background: var(--panel-solid);
   border: 1px solid var(--accent);
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
-  backdrop-filter: blur(18px);
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.16s ease, transform 0.16s ease;
@@ -3187,9 +3188,7 @@ body.launching-mode #dock {
   align-items: flex-end;
   justify-content: center;
   padding-bottom: 14px;
-  background: rgba(4, 7, 13, 0.34);
-  backdrop-filter: blur(2.5px);
-  -webkit-backdrop-filter: blur(2.5px);
+  background: rgba(4, 7, 13, 0.48);
 }
 #osk-modal .osk-panel {
   position: relative;
@@ -3302,9 +3301,8 @@ body.launching-mode #dock {
   grid-template-columns: 236px 1fr;
   border-radius: 20px;
   overflow: hidden;
-  background: var(--panel);
+  background: var(--panel-solid);
   border: 1px solid var(--glass-b);
-  backdrop-filter: blur(28px);
   box-shadow: 0 32px 96px rgba(0, 0, 0, 0.58);
 }
 .s2-sidebar {
@@ -3970,8 +3968,7 @@ body.launching-mode #dock {
   align-items: center;
   justify-content: center;
   padding: 20px;
-  background: rgba(7, 10, 18, 0.84);
-  backdrop-filter: blur(16px);
+  background: rgba(7, 10, 18, 0.88);
   border-radius: inherit;
 }
 .discover-info-overlay.hidden {
@@ -4607,9 +4604,8 @@ body.settings-over-modal #settings2 {
   color: rgba(226, 232, 240, 0.84);
   padding: 7px 13px;
   border-radius: 8px;
-  background: rgba(9, 13, 22, 0.62);
+  background: rgba(9, 13, 22, 0.86);
   border: 1px solid color-mix(in srgb, var(--accent) 28%, rgba(255, 255, 255, 0.14));
-  backdrop-filter: blur(8px);
   pointer-events: none;
 }
 .splash-flathub-loader.hidden {
@@ -4837,13 +4833,14 @@ body.settings-over-modal #settings2 {
   margin-top: 4px;
   padding: 8px 10px;
   border-radius: 12px;
-  background: rgba(8, 12, 22, 0.72);
+  background: rgba(8, 12, 22, 0.86);
   border: 1px solid color-mix(in srgb, var(--accent2) 32%, var(--glass-b));
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   flex: none;
+  contain: layout style paint;
 }
 :root[data-theme="light"] .s2-anim-preview {
-  background: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.88);
 }
 .s2-anim-head {
   display: flex;
@@ -4873,6 +4870,7 @@ body.settings-over-modal #settings2 {
   height: 88px;
   border-radius: 9px;
   overflow: hidden;
+  contain: strict;
   background: radial-gradient(circle at 24% 25%, color-mix(in srgb, var(--accent) 18%, #090e1a), color-mix(in srgb, var(--accent2) 14%, #050811));
   border: 1px solid rgba(255, 255, 255, 0.1);
 }
@@ -4894,6 +4892,7 @@ body.settings-over-modal #settings2 {
   border: 1.5px solid rgba(255, 255, 255, 0.65);
   box-shadow: 0 6px 14px rgba(0, 0, 0, 0.5);
   opacity: 0.85;
+  will-change: transform, opacity;
 }
 .s2-anim-mini-sheet {
   position: absolute;
@@ -4910,6 +4909,7 @@ body.settings-over-modal #settings2 {
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.68);
   display: flex;
   flex-direction: column;
+  will-change: transform, opacity;
 }
 .s2-anim-mini-hero {
   height: 52%;
@@ -5093,7 +5093,6 @@ body.settings-over-modal #settings2 {
   border-radius: 6px;
   background: linear-gradient(90deg, var(--accent), var(--accent2));
   transition: width 0.28s cubic-bezier(0.16, 1, 0.3, 1);
-  will-change: width;
   overflow: hidden;
 }
 .sf-ib-fill.preparing {
@@ -6921,7 +6920,6 @@ body.settings-over-modal #settings2 {
   display: grid;
   place-items: center;
   background: radial-gradient(circle at 30% 20%, color-mix(in srgb, var(--accent) 18%, #07090f), #05070c 72%);
-  backdrop-filter: blur(28px);
 }
 .de-lock-card {
   width: min(440px, 90vw);
@@ -7033,8 +7031,7 @@ body.settings-over-modal #settings2 {
   padding: 14px 16px;
   border-radius: 14px;
   border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--glass-b));
-  background: var(--panel);
-  backdrop-filter: blur(22px);
+  background: var(--panel-solid);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -7057,4 +7054,23 @@ body.settings-over-modal #settings2 {
   color: var(--fg2);
 }
 
-
+/* ---------- Modal Idle GPU Suspension (Stop Backdrop Blurs & Shelf Animations While in Menus) ---------- */
+body.modal-backdrop-open #top .chip,
+body.modal-backdrop-open #top .st-icon,
+body.modal-backdrop-open #top .st-icon-btn,
+body.modal-backdrop-open #top .top-icon-btn,
+body.modal-backdrop-open #dock,
+body.modal-backdrop-open #toast {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+body.modal-backdrop-open .tile.grabbed .tile-frame,
+body.modal-backdrop-open .tile-grab-badge,
+body.modal-backdrop-open .tile.just-installed .tile-frame,
+body.modal-backdrop-open .tile.card-spotlight-pulse .tile-frame {
+  animation-play-state: paused !important;
+}
+body.modal-backdrop-open #shelves,
+body.modal-backdrop-open #bg {
+  pointer-events: none;
+}

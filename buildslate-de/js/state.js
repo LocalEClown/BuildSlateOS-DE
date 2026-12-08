@@ -181,7 +181,8 @@
         customFontName: "",
         fontWeight: 600,
         dropShadow: true,
-        glassBlur: 22,
+        glassBlur: 0,
+        glassBlurCustomized: false,
       },
       widgets: {
         showClock: true,
@@ -439,6 +440,15 @@
       if (k && val) cleanAliases[String(k)] = val;
     });
     merged.audioAppAliases = cleanAliases;
+    if (!merged.typography || typeof merged.typography !== "object") merged.typography = def.typography;
+    const rawGb = Number(merged.typography.glassBlur);
+    const gbCustomized = Boolean(raw && raw.typography && raw.typography.glassBlurCustomized);
+    merged.typography.glassBlurCustomized = gbCustomized;
+    if (!gbCustomized && raw && raw.typography && raw.typography.glassBlur === 22) {
+      merged.typography.glassBlur = 0;
+    } else {
+      merged.typography.glassBlur = Number.isFinite(rawGb) ? Math.max(0, Math.min(12, Math.round(rawGb))) : 0;
+    }
     return merged;
   }
 

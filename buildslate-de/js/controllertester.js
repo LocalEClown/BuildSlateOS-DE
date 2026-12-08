@@ -53,6 +53,8 @@
   let testMode = false; // OFF by default so menu navigation & click-to-rebind work cleanly
   let listeningKey = null;
   let rafId = null;
+  let idleTimerId = null;
+  let padConnBound = false;
   let listenArmedAt = 0;
   let lastBoundAt = 0;
   let activePadIdx = 0;
@@ -742,7 +744,32 @@
       }
     }
 
+    if (listeningKey || testMode || pads.length > 0) {
+      rafId = requestAnimationFrame(updateLiveDom);
+    } else {
+      idleTimerId = setTimeout(updateLiveDom, 150);
+    }
+  }
+
+  function wakeLiveDom() {
+    if (!openState) return;
+    cancelAnimationFrame(rafId);
+    rafId = null;
+    clearTimeout(idleTimerId);
+    idleTimerId = null;
     rafId = requestAnimationFrame(updateLiveDom);
+  }
+
+  function setPadConnListener(enable) {
+    if (enable && !padConnBound) {
+      window.addEventListener("gamepadconnected", wakeLiveDom);
+      window.addEventListener("gamepaddisconnected", wakeLiveDom);
+      padConnBound = true;
+    } else if (!enable && padConnBound) {
+      window.removeEventListener("gamepadconnected", wakeLiveDom);
+      window.removeEventListener("gamepaddisconnected", wakeLiveDom);
+      padConnBound = false;
+    }
   }
 
   function open(appCtx) {
@@ -753,11 +780,11 @@
     focusKey = "ct-testmode";
     domCache = null;
     setKbListeners(true);
+    setPadConnListener(true);
     const modal = $("#ct-modal");
     if (modal) modal.classList.remove("hidden");
     render();
-    cancelAnimationFrame(rafId);
-    rafId = requestAnimationFrame(updateLiveDom);
+    wakeLiveDom();
   }
 
   function close() {
@@ -767,8 +794,11 @@
     listeningKey = null;
     domCache = null;
     setKbListeners(false);
+    setPadConnListener(false);
     cancelAnimationFrame(rafId);
     rafId = null;
+    clearTimeout(idleTimerId);
+    idleTimerId = null;
     const modal = $("#ct-modal");
     if (modal) modal.classList.add("hidden");
     if (ctx && typeof ctx.onClose === "function") ctx.onClose();
