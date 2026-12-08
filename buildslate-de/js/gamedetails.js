@@ -68,7 +68,7 @@
       if (isWebapp) {
         ctx.confirmAction({
           title: "Remove " + it.title + "?",
-          body: "This will remove " + it.title + " from your Couch Launcher library.",
+          body: "This will remove " + it.title + " from your BuildSlateDE library.",
           confirmLabel: "Remove",
           onConfirm: () => doUninstall(false),
         });
@@ -1958,7 +1958,7 @@
       ? escapeHtml(info.description)
       : (state.loadingInfo
         ? "Loading summary and online artwork details…"
-        : (it.added && it.path ? "Local game shortcut: " + escapeHtml(it.path) : "Ready to launch from Couch Launcher."));
+        : (it.added && it.path ? "Local game shortcut: " + escapeHtml(it.path) : "Ready to launch from BuildSlateDE."));
 
     return `
       <div class="gd-overview-meta">

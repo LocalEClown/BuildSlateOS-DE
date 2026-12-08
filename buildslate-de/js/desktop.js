@@ -1,4 +1,4 @@
-/* Couch DE v0.6.2 — Native Linux Desktop Environment Shell Controller
+/* BuildSlateDE v0.6.2 — Native Linux Desktop Environment Shell Controller
  * Manages the Top Bar system tray, Desktop Control Center (Session & Install, Displays,
  * Wi-Fi & Network, Bluetooth, Audio Devices, Storage & Drives, Power & Security),
  * Window Overview switcher, Lock Screen overlay, and Desktop Notification Center.
@@ -37,7 +37,7 @@
     selectedDisplayOutput: "",
     initialized: false,
     hooks: {
-      toast: (m) => console.log("[CouchDE]", m),
+      toast: (m) => console.log("[BuildSlateDE]", m),
       openFileBrowser: null,
       openGuide: null,
       openPower: null,
@@ -209,7 +209,7 @@
     card.setAttribute("role", "status");
     card.innerHTML = `
       <div class="de-notif-toast-head">
-        <span class="de-notif-app">${escHtml(appName || "Couch DE")}</span>
+        <span class="de-notif-app">${escHtml(appName || "BuildSlateDE")}</span>
         <span class="de-notif-time">Now</span>
       </div>
       <strong>${escHtml(title || "Notification")}</strong>
@@ -401,8 +401,8 @@
         </div>
         <div class="de-row">
           <div>
-            <strong>Boot Directly into Couch DE (SDDM Auto-Login)</strong>
-            <small>Skip display manager login prompt on boot and launch Couch DE automatically</small>
+            <strong>Boot Directly into BuildSlateDE (SDDM Auto-Login)</strong>
+            <small>Skip display manager login prompt on boot and launch BuildSlateDE automatically</small>
           </div>
           <button type="button" id="de-autologin-toggle" class="ed-mini ${s.autologinEnabled ? "primary" : ""}">${s.autologinEnabled ? "Enabled" : "Disabled"}</button>
         </div>
@@ -410,9 +410,9 @@
 
       <div class="de-section">
         <h4>Install as Native Linux Desktop Environment</h4>
-        <p class="de-help">Download the v0.6.2 Linux package, extract it, and run <code>sudo ./install-de.sh</code> (or double-click <strong>Install Desktop Environment</strong>) to register <strong>Couch DE (Wayland)</strong> and <strong>Couch DE (X11 Fallback)</strong> on your SDDM, GDM, or LightDM login screen.</p>
+        <p class="de-help">Download the v0.6.2 Linux package, extract it, and run <code>sudo ./install-de.sh</code> (or double-click <strong>Install Desktop Environment</strong>) to register <strong>BuildSlateDE (Wayland)</strong> and <strong>BuildSlateDE (X11 Fallback)</strong> on your SDDM, GDM, or LightDM login screen.</p>
         <div class="de-btn-row">
-          <button type="button" id="de-download-pkg" class="ed-btn primary">Download Couch DE v0.6.2 (.tar.gz)</button>
+          <button type="button" id="de-download-pkg" class="ed-btn primary">Download BuildSlateDE v0.6.2 (.tar.gz)</button>
           <button type="button" id="de-copy-cmd" class="ed-btn">Copy Install Command</button>
           <button type="button" id="de-test-notif" class="ed-btn">Send Test Notification</button>
         </div>
@@ -456,14 +456,14 @@
     $("#de-download-pkg")?.addEventListener("click", () => {
       const a = document.createElement("a");
       a.href = "/api/download-linux-bundle";
-      a.download = "couch-launcher-v0.6.2-linux.tar.gz";
+      a.download = "buildslate-de-v0.6.2-linux.tar.gz";
       document.body.appendChild(a);
       a.click();
       a.remove();
-      state.hooks.toast("Downloading couch-launcher-v0.6.2-linux.tar.gz…");
+      state.hooks.toast("Downloading buildslate-de-v0.6.2-linux.tar.gz…");
     });
     $("#de-copy-cmd")?.addEventListener("click", async () => {
-      const cmd = "tar -xzf couch-launcher-v0.6.2-linux.tar.gz && cd couch-launcher && sudo ./install-de.sh";
+      const cmd = "tar -xzf buildslate-de-v0.6.2-linux.tar.gz && cd buildslate-de && sudo ./install-de.sh";
       try {
         await navigator.clipboard.writeText(cmd);
         state.hooks.toast("Copied install command to clipboard");
@@ -473,12 +473,12 @@
     });
     $("#de-test-notif")?.addEventListener("click", async () => {
       const r = await apiPost("/api/desktop/notifications/test", {
-        title: "Couch DE Notification Daemon Active",
+        title: "BuildSlateDE Notification Daemon Active",
         body: "Desktop alerts from Steam, Bluetooth, USB drives, and Linux apps will appear here.",
       });
       if (r.ok) {
         await refreshNotifications();
-        showNotifPopup("Couch DE", r.data.notification.title, r.data.notification.body);
+        showNotifPopup("BuildSlateDE", r.data.notification.title, r.data.notification.body);
       }
     });
     body.querySelectorAll("[data-switch-session]").forEach((btn) => {

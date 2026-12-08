@@ -112,7 +112,7 @@
           const blob = new Blob([text], { type: "application/json" });
           const a = document.createElement("a");
           a.href = URL.createObjectURL(blob);
-          a.download = "couch-launcher-config.json";
+          a.download = "buildslate-de-config.json";
           a.click();
           URL.revokeObjectURL(a.href);
           ctx.toast("Exported config.json");
@@ -120,7 +120,7 @@
           const blob = new Blob([JSON.stringify({ ui: ctx.getUi() }, null, 2)], { type: "application/json" });
           const a = document.createElement("a");
           a.href = URL.createObjectURL(blob);
-          a.download = "couch-launcher-config.json";
+          a.download = "buildslate-de-config.json";
           a.click();
           ctx.toast("Exported local profile");
         }

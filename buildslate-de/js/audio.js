@@ -34,7 +34,7 @@
       musicAudio.play().catch(() => {});
     } catch (e) {}
   });
-  const THEME_CACHE_KEY = "couch-launcher-theme-cache-v1";
+  const THEME_CACHE_KEY = "buildslate-de-theme-cache-v1";
   const sessionThemeCache = new Map();
   try {
     const savedThemes = JSON.parse(localStorage.getItem(THEME_CACHE_KEY) || "{}");

@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Couch DE v0.6.2 — Native Linux Desktop Environment Installer
-# Installs Couch DE as a real login-screen Wayland & X11 Desktop Environment
+# BuildSlateDE v0.6.2 — Native Linux Desktop Environment Installer
+# Installs BuildSlateDE as a real login-screen Wayland & X11 Desktop Environment
 # (SDDM / GDM / LightDM / Greetd) alongside your existing desktop (KDE/GNOME).
 # Hardened for Fedora SELinux, umask safety, GTK4/WebKit6, and Wayland-only systems.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-INSTALL_ROOT="/opt/couch-de"
-SESSION_BIN="/usr/local/bin/couch-de-session"
-INNER_BIN="/usr/local/bin/couch-de-inner"
-WAYLAND_DESKTOP="/usr/share/wayland-sessions/couch-de.desktop"
-X11_DESKTOP="/usr/share/xsessions/couch-de-x11.desktop"
-PORTAL_CONF="/usr/share/xdg-desktop-portal/couch-de-portals.conf"
-SDDM_AUTOLOGIN_CONF="/etc/sddm.conf.d/50-couch-de.conf"
+INSTALL_ROOT="/opt/buildslate-de"
+SESSION_BIN="/usr/local/bin/buildslate-de-session"
+INNER_BIN="/usr/local/bin/buildslate-de-inner"
+WAYLAND_DESKTOP="/usr/share/wayland-sessions/buildslate-de.desktop"
+X11_DESKTOP="/usr/share/xsessions/buildslate-de-x11.desktop"
+PORTAL_CONF="/usr/share/xdg-desktop-portal/buildslate-de-portals.conf"
+SDDM_AUTOLOGIN_CONF="/etc/sddm.conf.d/50-buildslate-de.conf"
 
 UNINSTALL=0
 SKIP_DEPS=0
@@ -43,10 +43,10 @@ if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
 fi
 
 if [[ "$UNINSTALL" -eq 1 ]]; then
-  echo "Removing Couch DE native Linux desktop session..."
+  echo "Removing BuildSlateDE native Linux desktop session..."
   rm -rf "$INSTALL_ROOT"
   rm -f "$SESSION_BIN" "$INNER_BIN" "$WAYLAND_DESKTOP" "$X11_DESKTOP" "$PORTAL_CONF" "$SDDM_AUTOLOGIN_CONF"
-  echo "Couch DE removed cleanly. Your previous desktop environments (KDE/GNOME) remain intact."
+  echo "BuildSlateDE removed cleanly. Your previous desktop environments (KDE/GNOME) remain intact."
   exit 0
 fi
 
@@ -88,7 +88,7 @@ if [[ "$SKIP_DEPS" -eq 0 ]]; then
   install_packages
 fi
 
-echo "[2/4] Copying Couch DE runtime into $INSTALL_ROOT (SELinux & umask safe)..."
+echo "[2/4] Copying BuildSlateDE runtime into $INSTALL_ROOT (SELinux & umask safe)..."
 umask 022
 mkdir -p "$INSTALL_ROOT/js" "$INSTALL_ROOT/session"
 for f in launcher.py index.html styles.css icon.svg SETUP.txt; do
@@ -109,24 +109,24 @@ done
 chmod -R a+rX "$INSTALL_ROOT"
 chmod 755 \
   "$INSTALL_ROOT/launcher.py" \
-  "$INSTALL_ROOT/session/couch-de-session" \
-  "$INSTALL_ROOT/session/couch-de-inner" \
-  "$INSTALL_ROOT/session/couch-de-shell.py"
+  "$INSTALL_ROOT/session/buildslate-de-session" \
+  "$INSTALL_ROOT/session/buildslate-de-inner" \
+  "$INSTALL_ROOT/session/buildslate-de-shell.py"
 
 echo "[3/4] Registering Wayland, X11, and XDG Portal desktop sessions..."
 # Install executables directly into /usr/local/bin so Fedora SELinux labels both as bin_t
 mkdir -p /usr/local/bin /usr/share/wayland-sessions /usr/share/xsessions /usr/share/xdg-desktop-portal
 rm -f "$SESSION_BIN" "$INNER_BIN"
-install -m 755 "$INSTALL_ROOT/session/couch-de-session" "$SESSION_BIN"
-install -m 755 "$INSTALL_ROOT/session/couch-de-inner" "$INNER_BIN"
-install -m 644 "$INSTALL_ROOT/session/couch-de.desktop" "$WAYLAND_DESKTOP"
-install -m 644 "$INSTALL_ROOT/session/couch-de-portals.conf" "$PORTAL_CONF"
+install -m 755 "$INSTALL_ROOT/session/buildslate-de-session" "$SESSION_BIN"
+install -m 755 "$INSTALL_ROOT/session/buildslate-de-inner" "$INNER_BIN"
+install -m 644 "$INSTALL_ROOT/session/buildslate-de.desktop" "$WAYLAND_DESKTOP"
+install -m 644 "$INSTALL_ROOT/session/buildslate-de-portals.conf" "$PORTAL_CONF"
 
 # Only register the X11 session entry if Xorg is actually installed on this system
 HAS_XORG=0
 if command -v Xorg >/dev/null 2>&1 || [[ -x /usr/libexec/Xorg ]] || [[ -x /usr/bin/Xorg ]]; then
   HAS_XORG=1
-  install -m 644 "$INSTALL_ROOT/session/couch-de-x11.desktop" "$X11_DESKTOP"
+  install -m 644 "$INSTALL_ROOT/session/buildslate-de-x11.desktop" "$X11_DESKTOP"
 else
   rm -f "$X11_DESKTOP"
   echo "Notice: Xorg is not installed on this system; registered Wayland session only."
@@ -146,12 +146,12 @@ if command -v restorecon >/dev/null 2>&1; then
 fi
 
 if [[ -n "$AUTOLOGIN_USER" ]] && [[ -d /etc/sddm.conf.d || -f /etc/sddm.conf ]]; then
-  echo "[4/4] Configuring SDDM auto-login into Couch DE for user '$AUTOLOGIN_USER'..."
+  echo "[4/4] Configuring SDDM auto-login into BuildSlateDE for user '$AUTOLOGIN_USER'..."
   mkdir -p /etc/sddm.conf.d
   cat > "$SDDM_AUTOLOGIN_CONF" <<EOF
 [Autologin]
 User=$AUTOLOGIN_USER
-Session=couch-de.desktop
+Session=buildslate-de.desktop
 Relogin=false
 EOF
   chmod 644 "$SDDM_AUTOLOGIN_CONF"
@@ -162,6 +162,6 @@ fi
 echo ""
 "$SESSION_BIN" --check || true
 echo ""
-echo "Couch DE v0.6.2 is now installed as a Native Linux Desktop Environment!"
-echo "Log out and choose 'Couch DE (Wayland)' on your SDDM/GDM/LightDM login screen."
+echo "BuildSlateDE v0.6.2 is now installed as a Native Linux Desktop Environment!"
+echo "Log out and choose 'BuildSlateDE (Wayland)' on your SDDM/GDM/LightDM login screen."
 echo "You can switch back to KDE Plasma or GNOME anytime from Power & Session -> Switch Desktop."

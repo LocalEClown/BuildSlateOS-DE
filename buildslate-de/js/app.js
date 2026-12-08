@@ -1,4 +1,4 @@
-/* Main Couch Launcher v0.7.0 application runtime */
+/* Main BuildSlateDE v0.7.0 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
 
@@ -204,7 +204,7 @@
   let sgdbPrefetchPromise = null;
   let hasAutoPrefetched = false;
 
-  const ITEM_CACHE_KEY = "couch-launcher-item-cache-v1";
+  const ITEM_CACHE_KEY = "buildslate-de-item-cache-v1";
 
   function loadClientItemCache() {
     try {
@@ -538,9 +538,9 @@
       raw = L.ui;
     } else {
       try {
-        const local = localStorage.getItem("couch-launcher-ui-v013")
-          || localStorage.getItem("couch-launcher-ui-v012")
-          || localStorage.getItem("couch-launcher-ui-v011");
+        const local = localStorage.getItem("buildslate-de-ui-v013")
+          || localStorage.getItem("buildslate-de-ui-v012")
+          || localStorage.getItem("buildslate-de-ui-v011");
         if (local) raw = JSON.parse(local);
       } catch (e) {}
     }
@@ -553,13 +553,13 @@
   }
 
   function scheduleSave() {
-    try { localStorage.setItem("couch-launcher-ui-v013", JSON.stringify(ui)); } catch (e) {}
+    try { localStorage.setItem("buildslate-de-ui-v013", JSON.stringify(ui)); } catch (e) {}
     clearTimeout(saveTimer);
     saveTimer = setTimeout(persistUiConfig, 400);
   }
 
   async function persistUiConfig() {
-    try { localStorage.setItem("couch-launcher-ui-v013", JSON.stringify(ui)); } catch (e) {}
+    try { localStorage.setItem("buildslate-de-ui-v013", JSON.stringify(ui)); } catch (e) {}
     if (!(window.LIBRARY && window.LIBRARY.live)) return;
     try {
       await fetch("/api/config", {
@@ -2246,7 +2246,7 @@
           confirmAction({
             title: (canRemoveShortcut ? "Remove " : "Uninstall ") + g.title + "?",
             body: canRemoveShortcut
-              ? ("This will remove " + g.title + " from your Couch Launcher library.")
+              ? ("This will remove " + g.title + " from your BuildSlateDE library.")
               : ("This will uninstall " + g.title + " from your PC. Saves and Proton/Wine data are kept unless checked below."),
             confirmLabel: canRemoveShortcut ? "Remove" : "Uninstall",
             checkboxLabel: canRemoveShortcut ? "" : "Also delete saves, app data & Proton / Wine prefix data",
@@ -2424,7 +2424,7 @@
       unBtn.addEventListener("click", () => {
         confirmAction({
           title: "Uninstall " + appItem.title + "?",
-          body: "This will uninstall " + appItem.title + " (" + (appItem.source || "App") + ") from your PC and remove it from Couch Launcher.",
+          body: "This will uninstall " + appItem.title + " (" + (appItem.source || "App") + ") from your PC and remove it from BuildSlateDE.",
           confirmLabel: "Uninstall",
           checkboxLabel: "Also delete user app data & config files",
           checkboxDefault: false,
@@ -6857,7 +6857,7 @@
     {
       group: "desktop",
       label: "Lock Desktop Session",
-      desc: "Engage the Couch DE Lock Screen immediately (Ctrl+Alt+L)",
+      desc: "Engage the BuildSlateDE Lock Screen immediately (Ctrl+Alt+L)",
       action: true,
       getActionLabel: () => "Lock Now",
       run: () => { closeSettings(); executePowerAction("lock", true); },
@@ -7694,24 +7694,24 @@
     },
     {
       group: "library",
-      label: "Download Couch DE Linux Installer (v0.6.2)",
-      desc: "Download couch-launcher-v0.6.2-linux.tar.gz to install Couch DE as a full native Linux Desktop Environment or launcher",
+      label: "Download BuildSlateDE Linux Installer (v0.6.2)",
+      desc: "Download buildslate-de-v0.6.2-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher",
       action: true,
       getActionLabel: () => "Download",
       run: () => {
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
-        a.download = "couch-launcher-v0.6.2-linux.tar.gz";
+        a.download = "buildslate-de-v0.6.2-linux.tar.gz";
         document.body.appendChild(a);
         a.click();
         a.remove();
-        toast("Downloading couch-launcher-v0.6.2-linux.tar.gz…");
+        toast("Downloading buildslate-de-v0.6.2-linux.tar.gz…");
       },
     },
     {
       group: "library",
       label: "Version",
-      desc: "Installed Couch DE build version",
+      desc: "Installed BuildSlateDE build version",
       readonly: true,
       getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.6.2"),
     },
@@ -9413,7 +9413,7 @@
       }
       confirmAction({
         title: "Configure Steam Silent Startup?",
-        body: "Steam is currently set to open in Big Picture or fullscreen when Couch Launcher starts. Allow Couch Launcher to back up your local Steam config files (.bak) and disable Big Picture startup + enable Start Minimized?",
+        body: "Steam is currently set to open in Big Picture or fullscreen when BuildSlateDE starts. Allow BuildSlateDE to back up your local Steam config files (.bak) and disable Big Picture startup + enable Start Minimized?",
         confirmLabel: "Allow & Configure",
         cancelLabel: "Not Now (B)",
         tone: "primary",
@@ -9766,11 +9766,11 @@
     lock: { label: "Lock Screen", destructive: false },
     suspend: { label: "Suspend PC", destructive: false },
     switch_session: { label: "Switch Desktop Environment", destructive: true, desc: "Return to your Linux display manager (SDDM / GDM) to pick another desktop session?" },
-    logout: { label: "Log Out of Couch DE", destructive: true, desc: "Close open desktop windows and end your Couch DE session?" },
+    logout: { label: "Log Out of BuildSlateDE", destructive: true, desc: "Close open desktop windows and end your BuildSlateDE session?" },
     restart_shell: { label: "Restart Desktop Shell", destructive: false },
     minimize: { label: "Minimize Shell", destructive: false },
     restart_launcher: { label: "Restart Desktop Shell", destructive: false },
-    exit_launcher: { label: "Log Out of Couch DE", destructive: true, desc: "Close open desktop windows and end your Couch DE session?" },
+    exit_launcher: { label: "Log Out of BuildSlateDE", destructive: true, desc: "Close open desktop windows and end your BuildSlateDE session?" },
     hibernate: { label: "Hibernate PC", destructive: true, desc: "Save current system state to disk and power off the PC?" },
     reboot: { label: "Reboot PC", destructive: true, desc: "Close all open applications and restart the PC now?" },
     shutdown: { label: "Shut Down PC", destructive: true, desc: "Close all open applications and shut down the PC now?" },
@@ -11602,7 +11602,7 @@
     listModalState = {
       idx: 0,
       title: "Remove Added Game",
-      subtitle: "Removes the shortcut from Couch Launcher only. Game files remain untouched.",
+      subtitle: "Removes the shortcut from BuildSlateDE only. Game files remain untouched.",
       rows: mine.map((i) => ({ label: i.title, sub: "Remove", id: i.id })),
       onSelect: async (row) => {
         await fetch("/api/remove-game", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: row.id }) });
@@ -13464,7 +13464,7 @@
       selectHoldFired = false;
     }
 
-    // Only allow Hold-Select-to-Exit when a Couch Launcher-opened app/game actually holds focus
+    // Only allow Hold-Select-to-Exit when a BuildSlateDE-opened app/game actually holds focus
     const canExitFocusedTarget = Boolean(launchedSession || lastCanExitFocused);
     if (!canExitFocusedTarget) {
       if (hud) hud.classList.add("hidden");

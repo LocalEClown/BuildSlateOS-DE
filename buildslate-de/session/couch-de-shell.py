@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Couch DE Native Desktop Shell Host (couch-de-shell.py)
+BuildSlateDE Native Desktop Shell Host (buildslate-de-shell.py)
 
-Hosts the Couch DE interface as a native, borderless Linux desktop shell surface
+Hosts the BuildSlateDE interface as a native, borderless Linux desktop shell surface
 supporting:
   1. GTK 4 + WebKit 6.0 (Fedora 41/42 native default)
   2. GTK 3 + WebKit2 4.1 / 4.0
@@ -66,11 +66,11 @@ def run_webkit_gtk4(url: str, title: str, fullscreen: bool, dmabuf_disabled: boo
         gi.require_version("WebKit", "6.0")
         from gi.repository import Gdk, Gio, GLib, Gtk, WebKit  # type: ignore
     except Exception as e:
-        print(f"[couch-de-shell] GTK4/WebKit6 unavailable: {e}", file=sys.stderr)
+        print(f"[buildslate-de-shell] GTK4/WebKit6 unavailable: {e}", file=sys.stderr)
         return 42
 
     if not Gtk.init_check():
-        print("[couch-de-shell] GTK4 display init_check() failed", file=sys.stderr)
+        print("[buildslate-de-shell] GTK4 display init_check() failed", file=sys.stderr)
         return 42
 
     started_at = time.monotonic()
@@ -111,9 +111,9 @@ def run_webkit_gtk4(url: str, title: str, fullscreen: bool, dmabuf_disabled: boo
 
         def on_crash(wv, reason):
             elapsed = time.monotonic() - started_at
-            print(f"[couch-de-shell] WebKit6 web process terminated ({reason}) after {elapsed:.1f}s", file=sys.stderr)
+            print(f"[buildslate-de-shell] WebKit6 web process terminated ({reason}) after {elapsed:.1f}s", file=sys.stderr)
             if not dmabuf_disabled and elapsed < 6.0:
-                print("[couch-de-shell] Requesting automatic --disable-dmabuf fallback (rc=43)", file=sys.stderr)
+                print("[buildslate-de-shell] Requesting automatic --disable-dmabuf fallback (rc=43)", file=sys.stderr)
                 exit_code[0] = 43
                 gtk_app.quit()
                 return
@@ -155,21 +155,21 @@ def run_webkit_gtk3(url: str, title: str, fullscreen: bool, dmabuf_disabled: boo
             return 42
         from gi.repository import Gdk, GLib, Gtk, WebKit2  # type: ignore
     except Exception as e:
-        print(f"[couch-de-shell] GTK3/WebKit2 unavailable: {e}", file=sys.stderr)
+        print(f"[buildslate-de-shell] GTK3/WebKit2 unavailable: {e}", file=sys.stderr)
         return 42
 
     ok, _ = Gtk.init_check(sys.argv)
     if not ok:
-        print("[couch-de-shell] GTK3 display init_check() failed", file=sys.stderr)
+        print("[buildslate-de-shell] GTK3 display init_check() failed", file=sys.stderr)
         return 42
 
     started_at = time.monotonic()
     exit_code = [0]
 
     win = Gtk.Window(title=title)
-    win.set_role("couch-de-shell")
+    win.set_role("buildslate-de-shell")
     try:
-        win.set_wmclass("couch-de-shell", "CouchDE")
+        win.set_wmclass("buildslate-de-shell", "BuildSlateDE")
     except Exception:
         pass
     win.set_decorated(False)
@@ -204,9 +204,9 @@ def run_webkit_gtk3(url: str, title: str, fullscreen: bool, dmabuf_disabled: boo
 
     def on_crash(wv, reason):
         elapsed = time.monotonic() - started_at
-        print(f"[couch-de-shell] WebKit2 web process terminated ({reason}) after {elapsed:.1f}s", file=sys.stderr)
+        print(f"[buildslate-de-shell] WebKit2 web process terminated ({reason}) after {elapsed:.1f}s", file=sys.stderr)
         if not dmabuf_disabled and elapsed < 6.0:
-            print("[couch-de-shell] Requesting automatic --disable-dmabuf fallback (rc=43)", file=sys.stderr)
+            print("[buildslate-de-shell] Requesting automatic --disable-dmabuf fallback (rc=43)", file=sys.stderr)
             exit_code[0] = 43
             Gtk.main_quit()
             return
@@ -244,11 +244,11 @@ def run_qtwebengine(url: str, title: str, fullscreen: bool) -> int:
         from PyQt6.QtWebEngineWidgets import QWebEngineView  # type: ignore
         from PyQt6.QtWidgets import QApplication  # type: ignore
     except Exception as e:
-        print(f"[couch-de-shell] PyQt6 WebEngine unavailable: {e}", file=sys.stderr)
+        print(f"[buildslate-de-shell] PyQt6 WebEngine unavailable: {e}", file=sys.stderr)
         return 42
 
     app = QApplication(sys.argv)
-    app.setApplicationName("couch-de-shell")
+    app.setApplicationName("buildslate-de-shell")
     app.setDesktopFileName("org.couchde.shell")
 
     view = QWebEngineView()
@@ -271,9 +271,9 @@ def run_qtwebengine(url: str, title: str, fullscreen: bool) -> int:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Couch DE Native Desktop Shell Host")
-    ap.add_argument("url", nargs="?", default="http://127.0.0.1:8777/", help="Local Couch DE backend URL")
-    ap.add_argument("--title", default="Couch DE")
+    ap = argparse.ArgumentParser(description="BuildSlateDE Native Desktop Shell Host")
+    ap.add_argument("url", nargs="?", default="http://127.0.0.1:8777/", help="Local BuildSlateDE backend URL")
+    ap.add_argument("--title", default="BuildSlateDE")
     ap.add_argument("--backend", default="auto", choices=("auto", "webkitgtk", "qtwebengine"))
     ap.add_argument("--windowed", action="store_true")
     ap.add_argument("--disable-dmabuf", action="store_true", help="Fallback mode disabling WebKit DMA-BUF GPU renderer")

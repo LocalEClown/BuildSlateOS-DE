@@ -3080,7 +3080,7 @@ def scan_heroic_and_storefronts():
         os.path.join(HOME, ".config", "legendary", "user.json"),
     ] + [os.path.join(hr, "legendaryConfig", "legendary", "user.json") for hr in heroic_roots]
 
-    # Direct Couch Launcher GOG OAuth session & library cache
+    # Direct BuildSlateDE GOG OAuth session & library cache
     cl_gog_auth = _read_json_file(os.path.join(CONFIG_DIR, "gog_auth.json"))
     if isinstance(cl_gog_auth, dict) and (cl_gog_auth.get("access_token") or cl_gog_auth.get("refresh_token")):
         gog_linked = True
@@ -3104,7 +3104,7 @@ def scan_heroic_and_storefronts():
                 e_copy["grid"] = norm_g
             catalog.append(e_copy)
 
-    # Direct Couch Launcher Epic OAuth session & library cache
+    # Direct BuildSlateDE Epic OAuth session & library cache
     cl_epic_auth = _read_json_file(os.path.join(CONFIG_DIR, "epic_auth.json"))
     if isinstance(cl_epic_auth, dict) and (cl_epic_auth.get("access_token") or cl_epic_auth.get("refresh_token")):
         epic_linked = True
@@ -3856,7 +3856,7 @@ _CLOUD_GAMEPAD_SHIM_JS = r"""
       ? raw.timestamp
       : (typeof performance !== 'undefined' ? performance.now() : Date.now());
     return {
-      id: (raw && raw.id) || 'Xbox 360 Controller (Couch Launcher Bridge STANDARD GAMEPAD)',
+      id: (raw && raw.id) || 'Xbox 360 Controller (BuildSlateDE Bridge STANDARD GAMEPAD)',
       index: typeof indexOverride === 'number' ? indexOverride : 0,
       connected: forceConnected !== undefined ? Boolean(forceConnected) : (raw ? raw.connected !== false : false),
       mapping: 'standard',
@@ -3931,7 +3931,7 @@ _CLOUD_GAMEPAD_SHIM_JS = r"""
       const vRecent = virtualState.lastEventAt && (Date.now() - Number(virtualState.lastEventAt)) < 8000;
       if (cleanPads.length === 0) {
         const vPad = buildStandardPad({
-          id: virtualState.id || 'Xbox 360 Controller (Couch Launcher XInput)',
+          id: virtualState.id || 'Xbox 360 Controller (BuildSlateDE XInput)',
           buttons: virtualState.buttons || [],
           axes: virtualState.axes || [0, 0, 0, 0],
           timestamp: (typeof performance !== 'undefined' ? performance.now() : Date.now()),
@@ -4000,7 +4000,7 @@ def _ensure_cloud_gamepad_ext():
         os.makedirs(ext_dir, exist_ok=True)
         manifest = {
             "manifest_version": 3,
-            "name": "Couch Launcher Cloud Gamepad Shim",
+            "name": "BuildSlateDE Cloud Gamepad Shim",
             "version": "1.0.0",
             "description": "Filters phantom Linux IMU nodes and ensures standard W3C Gamepad API readiness for Amazon Luna and Xbox Cloud Gaming.",
             "content_scripts": [
@@ -5177,7 +5177,7 @@ def _flatpak_install_scoped(fid, timeout=360):
 
 def _find_steamcmd_bin():
     for cand in (
-        os.path.join(HOME, ".local/share/couch-launcher/steamcmd/steamcmd.sh"),
+        os.path.join(HOME, ".local/share/buildslate-de/steamcmd/steamcmd.sh"),
         shutil.which("steamcmd"),
         shutil.which("steamcmd.sh"),
         "/usr/games/steamcmd",
@@ -5240,7 +5240,7 @@ def _has_verified_steamcmd_auth():
     for cfg_path in (
         os.path.join(HOME, "Steam/config/config.vdf"),
         os.path.join(HOME, ".local/share/Steam/config/config.vdf"),
-        os.path.join(HOME, ".local/share/couch-launcher/steamcmd/config/config.vdf"),
+        os.path.join(HOME, ".local/share/buildslate-de/steamcmd/config/config.vdf"),
     ):
         if os.path.isfile(cfg_path):
             try:
@@ -5274,7 +5274,7 @@ def _get_steamcmd_status(root=None):
 
 def _install_steamcmd_binary():
     import tarfile
-    dest = os.path.join(HOME, ".local/share/couch-launcher/steamcmd")
+    dest = os.path.join(HOME, ".local/share/buildslate-de/steamcmd")
     os.makedirs(dest, exist_ok=True)
     _STEAMCMD_INSTALL_STATE["installing"] = True
     _STEAMCMD_INSTALL_STATE["error"] = ""
@@ -5567,7 +5567,7 @@ def _run_steamcmd_worker(job, lib_ref=None):
 
 
 def _suppress_steam_windows_for_install(duration_s=24.0):
-    """Suppress Steam install/main pop-ups and keep Couch Launcher focused during steam://install handoff."""
+    """Suppress Steam install/main pop-ups and keep BuildSlateDE focused during steam://install handoff."""
     if DRY_LAUNCH:
         return
     deadline = time.monotonic() + float(duration_s)
@@ -5865,7 +5865,7 @@ def _detect_registry_existing_install(entry, lib_items, cfg):
         if len(last_seg) >= 3:
             tokens.add(last_seg)
 
-    # 1. Existing item in Couch Launcher library
+    # 1. Existing item in BuildSlateDE library
     for it in (lib_items or []):
         it_title = _norm_app_token(it.get("title") or "")
         it_path = str(it.get("path") or it.get("_path") or "")
@@ -5977,7 +5977,7 @@ def _run_registry_install_worker(entry, lib):
             job["message"] = last_err or ("Could not install %s (Flatpak/binary unavailable)" % entry["title"])
             return
         job["progress"] = 80
-        job["message"] = "Registering %s in Couch Launcher…" % entry["title"]
+        job["message"] = "Registering %s in BuildSlateDE…" % entry["title"]
         cid = "registry-" + re.sub(r"[^A-Za-z0-9_-]+", "-", str(eid)).strip("-")
         is_emu = entry.get("category") == "emulator" or entry.get("discoverGroup") == "emulators"
         itype = "game" if (is_emu or entry.get("discoverGroup") == "games" or entry.get("type") == "game") else "app"
@@ -7502,7 +7502,7 @@ def _perform_power_action(action, target_session="plasma"):
                     pass
                 os._exit(0)
             threading.Thread(target=_do_restart, daemon=True).start()
-        return True, "Restarting Couch DE shell…"
+        return True, "Restarting BuildSlateDE shell…"
     if act in ("exit", "logout"):
         if not DRY_LAUNCH:
             def _do_exit():
@@ -7522,13 +7522,13 @@ def _perform_power_action(action, target_session="plasma"):
                     pass
                 os._exit(0)
             threading.Thread(target=_do_exit, daemon=True).start()
-        return True, ("Logging out to display manager…" if act == "logout" else "Exiting Couch DE…")
+        return True, ("Logging out to display manager…" if act == "logout" else "Exiting BuildSlateDE…")
     if act == "switch_session":
         safe_sess = re.sub(r"[^A-Za-z0-9._-]+", "", str(target_session or "plasma"))[:48] or "plasma"
         if not DRY_LAUNCH:
             def _do_switch():
                 time.sleep(0.4)
-                # Write user next-session hint and terminate current Couch DE session back to display manager
+                # Write user next-session hint and terminate current BuildSlateDE session back to display manager
                 try:
                     os.makedirs(CONFIG_DIR, exist_ok=True)
                     with open(os.path.join(CONFIG_DIR, "next-session"), "w", encoding="utf-8") as nf:
@@ -7575,12 +7575,12 @@ def _perform_power_action(action, target_session="plasma"):
     return False, "Unknown power action"
 
 
-# ---------------------------------------------------------------- Native Linux Desktop Environment (Couch DE) Helpers
+# ---------------------------------------------------------------- Native Linux Desktop Environment (BuildSlateDE) Helpers
 _DE_NOTIFICATIONS = [
     {
         "id": "notif-boot-1",
-        "app": "Couch DE",
-        "title": "Couch DE %s Ready" % VERSION,
+        "app": "BuildSlateDE",
+        "title": "BuildSlateDE %s Ready" % VERSION,
         "body": "Native Linux Desktop Environment shell active.",
         "urgency": "normal",
         "timestamp": int(time.time() * 1000),
@@ -7594,7 +7594,7 @@ _DE_CONF_FILE = os.path.join(CONFIG_DIR, "de-session.conf")
 def _de_push_notification(app_name, title, body, urgency="normal"):
     item = {
         "id": "notif-%d-%s" % (int(time.time() * 1000), hashlib.md5((title + body).encode("utf-8", "ignore")).hexdigest()[:6]),
-        "app": str(app_name or "Couch DE")[:48],
+        "app": str(app_name or "BuildSlateDE")[:48],
         "title": str(title or "Notification")[:120],
         "body": str(body or "")[:320],
         "urgency": urgency if urgency in ("low", "normal", "critical") else "normal",
@@ -7697,7 +7697,7 @@ def _de_list_available_sessions():
                             break
             except Exception:
                 pass
-            found.append({"id": sid, "name": name, "protocol": proto, "active": (sid.lower() == cur_desk or (sid == "couch-de" and os.environ.get("COUCH_DE_SESSION") == "1"))})
+            found.append({"id": sid, "name": name, "protocol": proto, "active": (sid.lower() == cur_desk or (sid == "buildslate-de" and os.environ.get("COUCH_DE_SESSION") == "1"))})
     return found
 
 
@@ -7734,8 +7734,8 @@ def _desktop_session_info():
         "preferredCompositor": sconf.get("compositor", "auto"),
         "shellBackend": os.environ.get("COUCH_DE_SHELL_ACTIVE") or sconf.get("shell", "auto"),
         "preferredShell": sconf.get("shell", "auto"),
-        "deInstalled": os.path.isfile("/usr/share/wayland-sessions/couch-de.desktop") or os.path.isfile("/usr/local/bin/couch-de-session"),
-        "autologinEnabled": os.path.isfile("/etc/sddm.conf.d/50-couch-de.conf"),
+        "deInstalled": os.path.isfile("/usr/share/wayland-sessions/buildslate-de.desktop") or os.path.isfile("/usr/local/bin/buildslate-de-session"),
+        "autologinEnabled": os.path.isfile("/etc/sddm.conf.d/50-buildslate-de.conf"),
         "hasLockPin": bool(de_cfg.get("lockPin")),
         "autoSleepMinutes": int(de_cfg.get("autoSleepMinutes", 30) or 0),
         "hostname": os.uname().nodename if hasattr(os, "uname") else "linux",
@@ -8270,7 +8270,7 @@ _JSIOCGBTNMAP = 0x84006A34  # _IOR('j', 0x34, 1024)
 
 _LIVE_PAD_STATE = {
     "connected": False,
-    "id": "Xbox 360 Controller (Couch Launcher Bridge)",
+    "id": "Xbox 360 Controller (BuildSlateDE Bridge)",
     "axes": [0.0, 0.0, 0.0, 0.0],
     "buttons": [0.0] * 17,
     "suppressed": False,
@@ -8377,10 +8377,10 @@ class _VirtualInputBridge:
                 for kc in (_KEY_ESC, _KEY_ENTER, _KEY_UP, _KEY_LEFT, _KEY_RIGHT, _KEY_DOWN, _BTN_LEFT, _BTN_RIGHT):
                     fcntl.ioctl(fd, _UI_SET_KEYBIT, kc)
                 try:
-                    setup = struct.pack("HHHH80sI", 0x03, 0x28DE, 0x11FF, 1, b"Couch Launcher Input Bridge", 0)
+                    setup = struct.pack("HHHH80sI", 0x03, 0x28DE, 0x11FF, 1, b"BuildSlateDE Input Bridge", 0)
                     fcntl.ioctl(fd, _UI_DEV_SETUP, setup)
                 except OSError:
-                    udev = struct.pack("80sHHHHI", b"Couch Launcher Input Bridge", 0x03, 0x28DE, 0x11FF, 1, 0) + (b"\x00" * (1116 - 92))
+                    udev = struct.pack("80sHHHHI", b"BuildSlateDE Input Bridge", 0x03, 0x28DE, 0x11FF, 1, 0) + (b"\x00" * (1116 - 92))
                     os.write(fd, udev)
                 fcntl.ioctl(fd, _UI_DEV_CREATE)
                 self.fd = fd
@@ -8793,7 +8793,7 @@ def _start_cloud_gamepad_cdp_bridge(cdp_port, proc, is_luna=False):
                     with _active_lock:
                         snap = {
                             "connected": bool(_LIVE_PAD_STATE.get("connected")),
-                            "id": str(_LIVE_PAD_STATE.get("id") or "Xbox 360 Controller (Couch Launcher Bridge)"),
+                            "id": str(_LIVE_PAD_STATE.get("id") or "Xbox 360 Controller (BuildSlateDE Bridge)"),
                             "axes": [round(float(x), 4) for x in (_LIVE_PAD_STATE.get("axes") or [0.0, 0.0, 0.0, 0.0])],
                             "buttons": [round(float(b), 3) for b in (_LIVE_PAD_STATE.get("buttons") or [0.0] * 17)],
                             "suppressed": bool(_LIVE_PAD_STATE.get("suppressed")),
@@ -9358,7 +9358,7 @@ def _launcher_browser_pids():
 
 
 def _terminate_launcher_browsers():
-    """Reliably close Couch Launcher's kiosk/browser window across Chromium, Firefox, and Flatpak."""
+    """Reliably close BuildSlateDE's kiosk/browser window across Chromium, Firefox, and Flatpak."""
     pids = _launcher_browser_pids()
     if _LAUNCHER_BROWSER_PROC is not None and _LAUNCHER_BROWSER_PROC.poll() is None:
         try:
@@ -9709,7 +9709,7 @@ def _minimize_launcher_window():
                         subprocess.run(["kdotool", "windowminimize", w], capture_output=True, timeout=2)
                         did = True
             if not did:
-                r = subprocess.run(["kdotool", "search", "--name", "Couch Launcher"], capture_output=True, text=True, timeout=2)
+                r = subprocess.run(["kdotool", "search", "--name", "BuildSlateDE"], capture_output=True, text=True, timeout=2)
                 for wid in (r.stdout or "").splitlines():
                     w = wid.strip()
                     if w:
@@ -9736,7 +9736,7 @@ def _minimize_launcher_window():
                         subprocess.run(["xdotool", "windowminimize", w], capture_output=True, timeout=2)
                         did = True
             if not did:
-                r = subprocess.run(["xdotool", "search", "--name", "Couch Launcher"], capture_output=True, text=True, timeout=2)
+                r = subprocess.run(["xdotool", "search", "--name", "BuildSlateDE"], capture_output=True, text=True, timeout=2)
                 for wid in (r.stdout or "").splitlines():
                     w = wid.strip()
                     if w:
@@ -9765,7 +9765,7 @@ def _minimize_launcher_window():
 
 
 def _focus_launcher_window():
-    _focus_window_by_query(title="Couch Launcher")
+    _focus_window_by_query(title="BuildSlateDE")
 
 
 def _is_steam_auxiliary_window(caption="", res_class="", res_name=""):
@@ -9874,7 +9874,7 @@ def _set_launcher_layer(keep_above=False, focus=False, minimize=False):
                     if w.strip() and w.strip() not in wids:
                         wids.append(w.strip())
             if not wids:
-                r = subprocess.run(["kdotool", "search", "--name", "Couch Launcher"], capture_output=True, text=True, timeout=1.5)
+                r = subprocess.run(["kdotool", "search", "--name", "BuildSlateDE"], capture_output=True, text=True, timeout=1.5)
                 for w in (r.stdout or "").splitlines():
                     if w.strip() and w.strip() not in wids:
                         wids.append(w.strip())
@@ -9985,7 +9985,7 @@ def _focus_active_run_target():
 
 
 def _steam_launch_guard(token, appid, title, tokens):
-    """Keep Couch Launcher cleanly above Steam's 'Launching...' popup ONLY until the game process or window appears, then release immediately."""
+    """Keep BuildSlateDE cleanly above Steam's 'Launching...' popup ONLY until the game process or window appears, then release immediately."""
     if DRY_LAUNCH:
         return
     try:
@@ -10148,7 +10148,7 @@ def _get_focused_launched_target(want_all):
                     pass
         return None
 
-    # Wayland fallback when compositor didn't expose active window: ONLY target a live process launched by Couch Launcher
+    # Wayland fallback when compositor didn't expose active window: ONLY target a live process launched by BuildSlateDE
     if guide_open_now:
         return None
     for e in reversed(runs):
@@ -10169,7 +10169,7 @@ def _get_focused_launched_target(want_all):
 
 
 def exit_focused_launched_target(mode="apps"):
-    """Terminate ONLY the currently focused app/game that was launched by Couch Launcher."""
+    """Terminate ONLY the currently focused app/game that was launched by BuildSlateDE."""
     want_all = (mode == "all")
     tgt = _get_focused_launched_target(want_all)
     if not tgt:
@@ -10431,7 +10431,7 @@ def _find_proc_pids_for_query(item=None, tid="", t_title=""):
                 cmd = raw.replace(b"\x00", b" ").decode("utf-8", "replace").strip().lower()
             except OSError:
                 continue
-            if not cmd or "launcher.py" in cmd or "couch-launcher" in cmd or "browser-profile" in cmd:
+            if not cmd or "launcher.py" in cmd or "buildslate-de" in cmd or "browser-profile" in cmd:
                 continue
             comm = ""
             exe_base = ""
@@ -10486,7 +10486,7 @@ def _is_protected_system_pid(pid, extra_protected=None):
         return True
     if extra_protected and pid_i in extra_protected:
         return True
-    # Protect ancestor chain of Couch Launcher itself
+    # Protect ancestor chain of BuildSlateDE itself
     cur = os.getppid()
     for _ in range(8):
         if cur <= 1:
@@ -10720,7 +10720,7 @@ def _show_desktop_mouse_osd(enabled):
                 return
         if shutil.which("notify-send"):
             subprocess.Popen(
-                ["notify-send", "-t", "1600", "-i", "input-mouse", "-h", "string:x-canonical-private-synchronous:couch-mouse-osd", "Couch Launcher", label],
+                ["notify-send", "-t", "1600", "-i", "input-mouse", "-h", "string:x-canonical-private-synchronous:couch-mouse-osd", "BuildSlateDE", label],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
             )
     except Exception:
@@ -10770,7 +10770,7 @@ def _js_select_exit_watcher():
         # Aggregate primary physical joystick state in standard W3C 17-button + 4-axis format
         out_btns = [0.0] * 17
         out_axes = [0.0, 0.0, 0.0, 0.0]
-        primary_name = dev_meta[non_phantom[0]].get("name") or "Xbox 360 Controller (Couch Launcher Bridge)"
+        primary_name = dev_meta[non_phantom[0]].get("name") or "Xbox 360 Controller (BuildSlateDE Bridge)"
         for f in non_phantom:
             bv = btn_vals.get(f, {})
             for bi in range(17):
@@ -11017,7 +11017,7 @@ def _js_select_exit_watcher():
                     _MOUSE_MODE_SEQ += 1
                 _show_desktop_mouse_osd(bp_mouse_active)
 
-            # Hold Select for 2.5s ONLY exits the currently focused app/game opened by Couch Launcher
+            # Hold Select for 2.5s ONLY exits the currently focused app/game opened by BuildSlateDE
             if exit_active:
                 if not held:
                     triggered = False
@@ -11742,7 +11742,7 @@ class Handler(BaseHTTPRequestHandler):
                 200,
                 json.dumps(cfg, indent=2).encode(),
                 "application/json",
-                headers={"Content-Disposition": 'attachment; filename="couch-launcher-config.json"'},
+                headers={"Content-Disposition": 'attachment; filename="buildslate-de-config.json"'},
             )
         if path == "/api/places":
             return self._json(200, {"places": detect_places()})
@@ -12197,7 +12197,7 @@ class Handler(BaseHTTPRequestHandler):
                     de["lockPin"] = re.sub(r"[^0-9A-Za-z]", "", req["lockPin"])[:12]
                 d["desktop_env"] = de
             update_user_config(save_de)
-            _de_push_notification("Couch DE", "Session Preferences Saved", "Compositor: %s · Shell: %s" % (sconf.get("compositor"), sconf.get("shell")))
+            _de_push_notification("BuildSlateDE", "Session Preferences Saved", "Compositor: %s · Shell: %s" % (sconf.get("compositor"), sconf.get("shell")))
             return self._json(200, _desktop_session_info())
 
         if path == "/api/desktop/unlock":
@@ -12309,7 +12309,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, "notifications": [], "unread": 0})
 
         if path == "/api/desktop/notifications/test":
-            created = _de_push_notification("Couch DE", str(req.get("title") or "Desktop Notification Ready"), str(req.get("body") or "Linux notifications are active in Couch DE."))
+            created = _de_push_notification("BuildSlateDE", str(req.get("title") or "Desktop Notification Ready"), str(req.get("body") or "Linux notifications are active in BuildSlateDE."))
             with _DE_NOTIF_LOCK:
                 notifs = list(_DE_NOTIFICATIONS)
             return self._json(200, {"ok": True, "notification": created, "notifications": notifs, "unread": sum(1 for n in notifs if not n.get("read"))})
@@ -14024,7 +14024,7 @@ class Handler(BaseHTTPRequestHandler):
 def shell_candidates(url, session_mode=False):
     """Return ordered list of (backend_name, argv) candidates for resilient failover."""
     preferred_shell = (os.environ.get("COUCH_DE_SHELL_BACKEND") or _de_read_session_conf().get("shell") or "auto").lower()
-    shell_host = os.path.join(APP_DIR, "session", "couch-de-shell.py")
+    shell_host = os.path.join(APP_DIR, "session", "buildslate-de-shell.py")
     candidates = []
 
     def _probe_host(backend_name):
@@ -14062,7 +14062,7 @@ def shell_candidates(url, session_mode=False):
                 pass
         ozone_flag = "--ozone-platform=x11" if is_x11 else "--ozone-platform-hint=auto"
         ch_cmd = [
-            ch, "--kiosk", "--class=couch-de-shell", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check",
+            ch, "--kiosk", "--class=buildslate-de-shell", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check",
             "--autoplay-policy=no-user-gesture-required", "--disable-infobars",
             "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling",
             "--enable-features=VaapiVideoDecoder,VaapiIgnoreDriverChecks", ozone_flag, url,
@@ -14104,7 +14104,7 @@ def browser_command(url, session_mode=False):
 
 # ---------------------------------------------------------------- installer (desktop icon + native DE)
 def install():
-    dest = os.path.join(HOME, ".local/share/couch-launcher")
+    dest = os.path.join(HOME, ".local/share/buildslate-de")
     os.makedirs(dest, exist_ok=True)
     for name in ("launcher.py", "index.html", "styles.css", "icon.svg", "SETUP.txt", "install-de.sh"):
         src, dst = os.path.join(APP_DIR, name), os.path.join(dest, name)
@@ -14122,7 +14122,7 @@ def install():
                     shutil.copy2(sp, os.path.join(s_dst, fn))
 
     os.chmod(os.path.join(dest, "launcher.py"), 0o755)
-    for ex in ("install-de.sh", "session/couch-de-session", "session/couch-de-inner", "session/couch-de-shell.py"):
+    for ex in ("install-de.sh", "session/buildslate-de-session", "session/buildslate-de-inner", "session/buildslate-de-shell.py"):
         ep = os.path.join(dest, ex)
         if os.path.isfile(ep):
             os.chmod(ep, 0o755)
@@ -14130,14 +14130,14 @@ def install():
     os.makedirs(SOUNDS_DIR, exist_ok=True)
 
     entry = (
-        "[Desktop Entry]\nType=Application\nName=Couch DE\nComment=Couch DE & Game Launcher\n"
+        "[Desktop Entry]\nType=Application\nName=BuildSlateDE\nComment=BuildSlateDE & Game Launcher\n"
         'Exec=python3 "%s"\nIcon=%s\nTerminal=false\nCategories=Game;System;\n'
         % (os.path.join(dest, "launcher.py"), os.path.join(dest, "icon.svg"))
     )
     placed = []
     apps = os.path.join(HOME, ".local/share/applications")
     os.makedirs(apps, exist_ok=True)
-    targets = [os.path.join(apps, "couch-launcher.desktop")]
+    targets = [os.path.join(apps, "buildslate-de.desktop")]
 
     desk = None
     try:
@@ -14157,7 +14157,7 @@ def install():
             subprocess.run(["gio", "set", t, "metadata::trusted", "true"], capture_output=True)
         placed.append(t)
     log("Installed to", dest, "and", ", ".join(placed))
-    info("Couch DE %s is installed.\n\nTo install as a full Native Linux Desktop Environment at your login screen, run:\nsudo %s/install-de.sh" % (VERSION, dest))
+    info("BuildSlateDE %s is installed.\n\nTo install as a full Native Linux Desktop Environment at your login screen, run:\nsudo %s/install-de.sh" % (VERSION, dest))
     return 0
 
 
@@ -14174,14 +14174,14 @@ def install_desktop_environment(uninstall=False):
 
 def main():
     global VERBOSE, DRY_LAUNCH
-    ap = argparse.ArgumentParser(description="Couch DE — Native Linux Desktop Environment & Game Launcher")
+    ap = argparse.ArgumentParser(description="BuildSlateDE — Native Linux Desktop Environment & Game Launcher")
     ap.add_argument("--port", type=int, default=8777)
     ap.add_argument("--steam-root", help="Steam folder, if it is somewhere unusual")
     ap.add_argument("--no-browser", action="store_true", help="only run the server")
     ap.add_argument("--dry-launch", action="store_true", help="print launch commands instead of running them")
-    ap.add_argument("--install", action="store_true", help="install Couch DE user application shortcut")
-    ap.add_argument("--install-de", action="store_true", help="install Couch DE as a native Linux login-screen Desktop Environment")
-    ap.add_argument("--uninstall-de", action="store_true", help="remove Couch DE login-screen Desktop Environment")
+    ap.add_argument("--install", action="store_true", help="install BuildSlateDE user application shortcut")
+    ap.add_argument("--install-de", action="store_true", help="install BuildSlateDE as a native Linux login-screen Desktop Environment")
+    ap.add_argument("--uninstall-de", action="store_true", help="remove BuildSlateDE login-screen Desktop Environment")
     ap.add_argument("--session", action="store_true", help="run as the active Native Linux Desktop Environment session shell")
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
@@ -14189,7 +14189,7 @@ def main():
     if args.session:
         os.environ["COUCH_DE_SESSION"] = "1"
     open_log()
-    log("Couch DE", VERSION, "starting", "(session mode)" if args.session else "(app mode)")
+    log("BuildSlateDE", VERSION, "starting", "(session mode)" if args.session else "(app mode)")
 
     if args.install_de or args.uninstall_de:
         return install_desktop_environment(uninstall=args.uninstall_de)
@@ -14212,7 +14212,7 @@ def main():
         except OSError:
             continue
     if not server:
-        alert("Could not start Couch DE: no free network port near %d." % args.port)
+        alert("Could not start BuildSlateDE: no free network port near %d." % args.port)
         return 1
     global _SERVER_PORT, _SERVER_REF, _LAUNCHER_BROWSER_PROC
     server.library = library

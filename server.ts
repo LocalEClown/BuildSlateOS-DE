@@ -38,9 +38,9 @@ import {
 
 const PORT = 3000;
 const ROOT = process.cwd();
-const LAUNCHER_DIR = path.resolve(ROOT, 'couch-launcher');
+const LAUNCHER_DIR = path.resolve(ROOT, 'buildslate-de');
 const DEMO_ART_DIR = path.resolve(ROOT, 'public', 'demo-art');
-const DATA_DIR = path.resolve(ROOT, '.couch-launcher-data');
+const DATA_DIR = path.resolve(ROOT, '.buildslate-de-data');
 const MEDIA_CACHE_DIR = path.join(DATA_DIR, 'media');
 const STORE_FILE = path.join(DATA_DIR, 'store.json');
 
@@ -303,7 +303,7 @@ const previewSteamCmdState = {
   installing: false,
   loggedIn: false,
   username: '',
-  path: '/home/deck/.local/share/couch-launcher/steamcmd/steamcmd.sh',
+  path: '/home/deck/.local/share/buildslate-de/steamcmd/steamcmd.sh',
   status: '',
 };
 const previewVpnDetectedConfs = [
@@ -320,7 +320,7 @@ interface PreviewAppAudioStream {
   muted: boolean;
 }
 const previewAppAudioStreams: PreviewAppAudioStream[] = [
-  { id: 'stream-launcher', appKey: 'couch-launcher', name: 'Couch Launcher Music', rawName: 'Couch Launcher Music', app: 'Couch Launcher Music', media: 'Theme Soundtrack', volume: 0.72, muted: false },
+  { id: 'stream-launcher', appKey: 'buildslate-de', name: 'BuildSlateDE Music', rawName: 'BuildSlateDE Music', app: 'BuildSlateDE Music', media: 'Theme Soundtrack', volume: 0.72, muted: false },
   { id: 'stream-game', appKey: 'hollow-knight', name: 'Hollow Knight', rawName: 'hollow_knight.x86_64', app: 'Hollow Knight', media: 'Game Audio', volume: 0.90, muted: false },
   { id: 'stream-browser', appKey: 'firefox', name: 'Firefox', rawName: 'firefox', app: 'Firefox', media: 'Media Playback', volume: 0.68, muted: false },
 ];
@@ -1209,7 +1209,7 @@ function matchesMode(entry: VirtualEntry, mode: string) {
 const app = express();
 app.use(express.json({ limit: '25mb' }));
 
-// Serve demo artwork, cached device media, and couch-launcher static assets
+// Serve demo artwork, cached device media, and buildslate-de static assets
 app.use('/demo-art', express.static(DEMO_ART_DIR));
 app.use('/api/cached-media', express.static(MEDIA_CACHE_DIR, { maxAge: '365d', immutable: true }));
 app.use('/js', express.static(path.join(LAUNCHER_DIR, 'js')));
@@ -1327,7 +1327,7 @@ app.post('/api/steamcmd/install', (_req: Request, res: Response) => {
   res.json({
     ok: true,
     ...previewSteamCmdState,
-    message: 'SteamCMD installed to ~/.local/share/couch-launcher/steamcmd — complete one-time Steam sign-in below.',
+    message: 'SteamCMD installed to ~/.local/share/buildslate-de/steamcmd — complete one-time Steam sign-in below.',
   });
 });
 
@@ -1395,7 +1395,7 @@ app.post('/api/config', (req: Request, res: Response) => {
 });
 
 app.get('/api/config/export', (_req: Request, res: Response) => {
-  res.setHeader('Content-Disposition', 'attachment; filename="couch-launcher-config.json"');
+  res.setHeader('Content-Disposition', 'attachment; filename="buildslate-de-config.json"');
   res.json({
     steam_autostart: true,
     ui: uiConfig,
@@ -2605,7 +2605,7 @@ app.post('/api/storefronts/uninstall', (req: Request, res: Response) => {
     baseGames = baseGames.filter((g) => g.id !== sid);
     addedGames = addedGames.filter((g) => g.id !== sid);
     saveStoreSync();
-    res.json({ ok: true, id: sid, removed: true, message: `Removed ${reqTitle || sid} from Couch Launcher` });
+    res.json({ ok: true, id: sid, removed: true, message: `Removed ${reqTitle || sid} from BuildSlateDE` });
     return;
   }
   const scannerHit = PREVIEW_SCANNER_APPS.find((a) => a.id === sid || (reqTitle && a.title.toLowerCase() === reqTitle.toLowerCase()));
@@ -2770,28 +2770,28 @@ app.post('/api/upload-splash', express.raw({ type: '*/*', limit: '45mb' }), (req
 
 app.get('/api/download-linux-bundle', (_req: Request, res: Response) => {
   const possibleBundles = [
-    path.join(ROOT, 'couch-launcher-v0.6.2-linux.tar.gz'),
-    path.join(ROOT, 'couch-launcher-v0.6.1-linux.tar.gz'),
-    path.join(ROOT, 'couch-launcher-v0.6.0-linux.tar.gz'),
-    path.join(ROOT, 'couch-launcher-v0.5.8-linux.tar.gz'),
-    path.join(ROOT, 'couch-launcher-v0.5.7-linux.tar.gz'),
-    path.join(ROOT, 'couch-launcher-v0.5.6-linux.tar.gz'),
-    path.join(ROOT, 'couch-launcher-v0.5.5-linux.tar.gz'),
-    path.join(ROOT, 'couch-launcher-v0.5.4-linux.tar.gz'),
-    path.join(ROOT, 'couch-launcher-v0.5.3-linux.tar.gz'),
-    path.join(ROOT, 'couch-launcher-v0.5.0-linux.tar.gz'),
-    path.join(ROOT, 'couch-launcher-v0.4.9-linux.tar.gz'),
-    path.join(ROOT, 'couch-launcher-v0.4.8-linux.tar.gz'),
-    path.join(ROOT, 'couch-launcher-v0.4.7-linux.tar.gz'),
-    path.join(ROOT, 'couch-launcher-v0.4.6-linux.tar.gz'),
-    path.join(ROOT, 'couch-launcher-v0.4.5-linux.tar.gz'),
-    path.join(ROOT, 'couch-launcher-v0.4.4-linux.tar.gz'),
-    path.join(ROOT, 'couch-launcher-v0.4.3-linux.tar.gz'),
-    path.join(ROOT, 'couch-launcher-v0.4.2-linux.tar.gz'),
-    path.join(ROOT, 'couch-launcher-v0.4.1-linux.tar.gz'),
-    path.join(ROOT, 'couch-launcher-v0.4.0-linux.tar.gz'),
-    path.join(ROOT, 'couch-launcher-v0.3.7-linux.tar.gz'),
-    path.join(ROOT, 'couch-launcher-v0.7.0-linux.tar.gz'),
+    path.join(ROOT, 'buildslate-de-v0.6.2-linux.tar.gz'),
+    path.join(ROOT, 'buildslate-de-v0.6.1-linux.tar.gz'),
+    path.join(ROOT, 'buildslate-de-v0.6.0-linux.tar.gz'),
+    path.join(ROOT, 'buildslate-de-v0.5.8-linux.tar.gz'),
+    path.join(ROOT, 'buildslate-de-v0.5.7-linux.tar.gz'),
+    path.join(ROOT, 'buildslate-de-v0.5.6-linux.tar.gz'),
+    path.join(ROOT, 'buildslate-de-v0.5.5-linux.tar.gz'),
+    path.join(ROOT, 'buildslate-de-v0.5.4-linux.tar.gz'),
+    path.join(ROOT, 'buildslate-de-v0.5.3-linux.tar.gz'),
+    path.join(ROOT, 'buildslate-de-v0.5.0-linux.tar.gz'),
+    path.join(ROOT, 'buildslate-de-v0.4.9-linux.tar.gz'),
+    path.join(ROOT, 'buildslate-de-v0.4.8-linux.tar.gz'),
+    path.join(ROOT, 'buildslate-de-v0.4.7-linux.tar.gz'),
+    path.join(ROOT, 'buildslate-de-v0.4.6-linux.tar.gz'),
+    path.join(ROOT, 'buildslate-de-v0.4.5-linux.tar.gz'),
+    path.join(ROOT, 'buildslate-de-v0.4.4-linux.tar.gz'),
+    path.join(ROOT, 'buildslate-de-v0.4.3-linux.tar.gz'),
+    path.join(ROOT, 'buildslate-de-v0.4.2-linux.tar.gz'),
+    path.join(ROOT, 'buildslate-de-v0.4.1-linux.tar.gz'),
+    path.join(ROOT, 'buildslate-de-v0.4.0-linux.tar.gz'),
+    path.join(ROOT, 'buildslate-de-v0.3.7-linux.tar.gz'),
+    path.join(ROOT, 'buildslate-de-v0.7.0-linux.tar.gz'),
   ];
   const bundlePath = possibleBundles.find((p) => fs.existsSync(p)) || possibleBundles[0];
   if (!fs.existsSync(bundlePath)) {
@@ -3437,9 +3437,9 @@ app.post('/api/system/power', (req: Request, res: Response) => {
     suspend: 'Suspending PC to sleep (preview)',
     logout: 'Logging out to display manager (preview)',
     switch_session: `Switching desktop session to ${targetSession} (preview)`,
-    restart_shell: 'Restarting Couch DE shell (preview)',
+    restart_shell: 'Restarting BuildSlateDE shell (preview)',
     minimize: 'Showing desktop overview (preview)',
-    exit_launcher: 'Exiting Couch DE session (preview)',
+    exit_launcher: 'Exiting BuildSlateDE session (preview)',
     shutdown: 'Shutting down PC (preview)',
     reboot: 'Rebooting PC (preview)',
     hibernate: 'Hibernating PC (preview)',
@@ -3455,7 +3455,7 @@ app.post('/api/system/power', (req: Request, res: Response) => {
   res.json({ ok: true, action, message: labels[action] });
 });
 
-/* ---------- Native Linux Desktop Environment (Couch DE) APIs ---------- */
+/* ---------- Native Linux Desktop Environment (BuildSlateDE) APIs ---------- */
 const previewDesktopState = {
   isDesktopSession: true,
   sessionType: 'wayland' as 'wayland' | 'x11',
@@ -3469,7 +3469,7 @@ const previewDesktopState = {
   autoSleepMinutes: 30,
   hostname: os.hostname() || 'couch-linux',
   username: 'deck',
-  distro: 'Fedora Linux 42 (Couch DE)',
+  distro: 'Fedora Linux 42 (BuildSlateDE)',
   kernel: `${os.type()} ${os.release()}`,
   cpu: (() => {
     const m = String(os.cpus()[0]?.model || '').trim();
@@ -3479,8 +3479,8 @@ const previewDesktopState = {
   ramTotalGb: Math.max(8, Math.round(os.totalmem() / (1024 ** 3))),
   battery: { present: true, percent: 84, charging: true },
   availableSessions: [
-    { id: 'couch-de', name: 'Couch DE (Wayland)', protocol: 'wayland', active: true },
-    { id: 'couch-de-x11', name: 'Couch DE (X11 Fallback)', protocol: 'x11', active: false },
+    { id: 'couch-de', name: 'BuildSlateDE (Wayland)', protocol: 'wayland', active: true },
+    { id: 'couch-de-x11', name: 'BuildSlateDE (X11 Fallback)', protocol: 'x11', active: false },
     { id: 'plasma', name: 'KDE Plasma (Wayland)', protocol: 'wayland', active: false },
     { id: 'gnome', name: 'GNOME Desktop', protocol: 'wayland', active: false },
   ],
@@ -3559,7 +3559,7 @@ const previewDesktopState = {
   notifications: [
     {
       id: 'notif-boot-1',
-      app: 'Couch DE',
+      app: 'BuildSlateDE',
       title: 'Native Wayland Session Active',
       body: 'Running on labwc with PipeWire audio, XDG Desktop Portal, and hardware acceleration.',
       urgency: 'normal',
@@ -3647,7 +3647,7 @@ app.post('/api/desktop/session-config', (req: Request, res: Response) => {
   if (typeof body.lockPin === 'string') {
     previewDesktopState.lockPin = body.lockPin.replace(/[^0-9A-Za-z]/g, '').slice(0, 12);
   }
-  addPreviewNotification('Couch DE', 'Session Preferences Saved', `Compositor: ${previewDesktopState.preferredCompositor} · Shell: ${previewDesktopState.preferredShell}`);
+  addPreviewNotification('BuildSlateDE', 'Session Preferences Saved', `Compositor: ${previewDesktopState.preferredCompositor} · Shell: ${previewDesktopState.preferredShell}`);
   res.json({
     ok: true,
     preferredCompositor: previewDesktopState.preferredCompositor,
@@ -3814,7 +3814,7 @@ app.post('/api/desktop/bluetooth/action', (req: Request, res: Response) => {
     previewDesktopState.bluetooth.powered = true;
     dev.paired = true;
     dev.connected = true;
-    addPreviewNotification('Bluetooth', `${dev.name} Connected`, 'Ready for use in Couch DE.');
+    addPreviewNotification('Bluetooth', `${dev.name} Connected`, 'Ready for use in BuildSlateDE.');
     res.json({ ok: true, message: `Connected ${dev.name}`, ...previewDesktopState.bluetooth });
     return;
   }
@@ -3923,7 +3923,7 @@ app.post('/api/desktop/notifications/clear', (_req: Request, res: Response) => {
 app.post('/api/desktop/notifications/test', (req: Request, res: Response) => {
   const title = String((req.body || {}).title || 'Desktop Notification Ready').slice(0, 100);
   const body = String((req.body || {}).body || 'Notifications from Linux apps, Steam, and hardware events appear here.').slice(0, 240);
-  const created = addPreviewNotification('Couch DE', title, body, 'normal');
+  const created = addPreviewNotification('BuildSlateDE', title, body, 'normal');
   res.json({ ok: true, notification: created, notifications: previewDesktopState.notifications, unread: previewDesktopState.notifications.filter((n) => !n.read).length });
 });
 
@@ -4964,7 +4964,7 @@ app.post('/api/rescan', async (_req: Request, res: Response) => {
 });
 
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Couch DE v0.6.2 server listening on http://localhost:${PORT}`);
+  console.log(`BuildSlateDE v0.6.2 server listening on http://localhost:${PORT}`);
   fetchFlathubLiveCatalog('').catch(() => {});
   warmLibraryArtwork()
     .then(() => warmLibraryMusic())
