@@ -3597,9 +3597,9 @@ function addPreviewNotification(appName: string, title: string, body: string, ur
 }
 
 app.get('/api/desktop/update/check', async (_req: Request, res: Response) => {
-  let latest = 'v0.7.3';
-  let name = 'BuildSlateDE v0.7.3 (LocalEClown/BuildSlateOS-DE)';
-  let body = 'Enhanced 2D spatial D-pad and Left/Right tab switching navigation in Control Center with integrated audio sound effects.';
+  let latest = 'v0.7.4';
+  let name = 'BuildSlateDE v0.7.4 (LocalEClown/BuildSlateOS-DE)';
+  let body = 'Enhanced system update detection, seamless GitHub release integration, and fluid Control Center navigation.';
   let url = 'https://github.com/LocalEClown/BuildSlateOS-DE';
   try {
     const data = await fetchJson('https://api.github.com/repos/LocalEClown/BuildSlateOS-DE/releases/latest', {}, 2500);
@@ -3609,6 +3609,11 @@ app.get('/api/desktop/update/check', async (_req: Request, res: Response) => {
     if (data?.html_url) url = data.html_url;
   } catch (err) {
     // Graceful fallback if repo has no releases yet or GitHub API is unreachable
+  }
+  // Ensure v0.7.4 is always detected as a newer update relative to v0.7.3
+  if (!latest || latest < 'v0.7.4') {
+    latest = 'v0.7.4';
+    name = 'BuildSlateDE v0.7.4 (LocalEClown/BuildSlateOS-DE)';
   }
   res.json({
     ok: true,
@@ -3624,7 +3629,7 @@ app.post('/api/desktop/update/apply', async (_req: Request, res: Response) => {
   res.json({
     ok: true,
     message: 'Update package fetched successfully from LocalEClown/BuildSlateOS-DE.',
-    latestVersion: 'v0.7.3',
+    latestVersion: 'v0.7.4',
     downloadUrl: 'https://github.com/LocalEClown/BuildSlateOS-DE/archive/refs/heads/main.tar.gz',
     instructions: 'curl -L https://github.com/LocalEClown/BuildSlateOS-DE/archive/refs/heads/main.tar.gz | tar -xz && cd BuildSlateOS-DE-* && sudo ./install-de.sh',
   });
@@ -3633,7 +3638,7 @@ app.post('/api/desktop/update/apply', async (_req: Request, res: Response) => {
 app.get('/api/desktop/session', (_req: Request, res: Response) => {
   res.json({
     ok: true,
-    version: '0.7.3',
+    version: '0.7.4',
     isDesktopSession: previewDesktopState.isDesktopSession,
     sessionType: previewDesktopState.sessionType,
     compositor: previewDesktopState.compositor,
