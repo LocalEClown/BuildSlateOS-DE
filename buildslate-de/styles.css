@@ -5210,6 +5210,17 @@ body.settings-over-modal #settings2 {
   border: 1px solid color-mix(in srgb, var(--accent2) 36%, transparent);
   color: color-mix(in srgb, var(--accent2) 35%, var(--accent));
 }
+.srow-act.update-ready {
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  border-color: transparent;
+  color: #080b12;
+  font-weight: 800;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.srow-act.disabled {
+  opacity: 0.78;
+  cursor: wait;
+}
 .s2-anim-replay-btn {
   white-space: nowrap;
   flex: none;
@@ -6614,12 +6625,31 @@ body.settings-over-modal #settings2 {
 
 /* Desktop Control Center Modal */
 .de-hub-shell {
-  width: min(1160px, 94vw);
-  height: min(760px, 88vh);
+  width: min(1040px, 90vw);
+  height: min(680px, 84vh);
+}
+.s2-update-prog-wrap {
+  margin-top: 8px;
+  max-width: 460px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.s2-update-prog-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent);
 }
 .s2-card-progress {
-  margin-top: 8px;
-  max-width: 420px;
+  margin-top: 2px;
+  max-width: 460px;
+}
+.s2-card-progress .de-drive-fill {
+  transition: width 0.22s ease;
 }
 .s2-input-ctrl {
   display: inline-flex;

@@ -10,6 +10,7 @@ import {
   buildX11SessionDesktopEntry,
   compareSemverTags,
   computeEffectiveUiScale,
+  deriveUpdateCardState,
   isLauncherShellWindow,
   isValidBluetoothMac,
   isValidDisplayOutputName,
@@ -23,6 +24,7 @@ import {
   powerActionRequiresConfirmation,
   pushDesktopNotification,
   resolveActiveCompositor,
+  resolveUpdateTargetPlan,
   sanitizeWifiSsid,
   shouldFailoverSessionProcess,
   shouldMinimizeShellOnAppLaunch,
@@ -53,12 +55,12 @@ test('resolveActiveCompositor prefers labwc in Wayland auto mode and falls back 
 test('Wayland and X11 session desktop entries include valid FreeDesktop fields', () => {
   const wayland = buildWaylandSessionDesktopEntry('/usr/local/bin/buildslate-de-session');
   assert.match(wayland, /^\[Desktop Entry\]/m);
-  assert.match(wayland, /Name=BuildSlateDE \(v0\.7\.9 — Wayland\)/);
+  assert.match(wayland, /Name=BuildSlateDE \(v0\.7\.10 — Wayland\)/);
   assert.match(wayland, /Exec=\/usr\/local\/bin\/buildslate-de-session --wayland/);
   assert.match(wayland, /DesktopNames=BuildSlateDE;wlroots/);
 
   const x11 = buildX11SessionDesktopEntry('/usr/local/bin/buildslate-de-session');
-  assert.match(x11, /Name=BuildSlateDE \(v0\.7\.9 — X11 Fallback\)/);
+  assert.match(x11, /Name=BuildSlateDE \(v0\.7\.10 — X11 Fallback\)/);
   assert.match(x11, /Exec=\/usr\/local\/bin\/buildslate-de-session --x11/);
 });
 
@@ -241,9 +243,9 @@ test('isLauncherShellWindow & shouldMinimizeShellOnAppLaunch prevent black scree
 });
 
 test('compareSemverTags compares dotted version tags numerically', () => {
-  assert.equal(compareSemverTags('v0.7.9', '0.7.9'), 0);
-  assert.equal(compareSemverTags('v0.10.0', 'v0.7.9'), 1);
-  assert.equal(compareSemverTags('v0.6.2', 'v0.7.9'), -1);
+  assert.equal(compareSemverTags('v0.7.10', '0.7.10'), 0);
+  assert.equal(compareSemverTags('v0.10.0', 'v0.7.10'), 1);
+  assert.equal(compareSemverTags('v0.6.2', 'v0.7.10'), -1);
   assert.equal(compareSemverTags('v1.0.0', 'v0.9.9'), 1);
 });
 
@@ -296,6 +298,65 @@ test('pickUpdateReleaseAsset selects Linux tar.gz release asset or falls back cl
   );
   assert.equal(pickUpdateReleaseAsset([], fb), fb);
 });
+
+test('deriveUpdateCardState transitions Check Updates -> Install and Update with live progress bar', () => {
+  const idle = deriveUpdateCardState(null, null, '0.7.10');
+  assert.equal(idle.mode, 'check');
+  assert.equal(idle.actionLabel, 'Check Updates');
+  assert.equal(idle.progressPct, null);
+  assert.equal(idle.disabled, false);
+
+  const checking = deriveUpdateCardState(null, { running: true, stage: 'checking', progressPct: 15 }, '0.7.10');
+  assert.equal(checking.mode, 'busy');
+  assert.equal(checking.actionLabel, 'Checking…');
+  assert.equal(checking.progressPct, 15);
+  assert.equal(checking.disabled, true);
+
+  const found = deriveUpdateCardState(
+    { currentVersion: 'v0.7.10', latestVersion: 'v0.7.11', updateAvailable: true },
+    { ok: true, running: false, stage: 'checked' },
+    '0.7.10',
+  );
+  assert.equal(found.mode, 'install');
+  assert.equal(found.actionLabel, 'Install and Update');
+  assert.equal(found.actionVariant, 'ready');
+  assert.equal(found.disabled, false);
+
+  const downloading = deriveUpdateCardState(
+    { currentVersion: 'v0.7.10', latestVersion: 'v0.7.11', updateAvailable: true },
+    { ok: true, running: true, stage: 'downloading', progressPct: 44, latestVersion: 'v0.7.11' },
+    '0.7.10',
+  );
+  assert.equal(downloading.mode, 'busy');
+  assert.equal(downloading.actionLabel, 'Updating… 44%');
+  assert.equal(downloading.progressPct, 44);
+  assert.equal(downloading.disabled, true);
+});
+
+test('resolveUpdateTargetPlan always updates writable APP_DIR and guards system install elevation', () => {
+  const userAndSystem = resolveUpdateTargetPlan({
+    appDir: '/home/deck/.local/share/buildslate-de',
+    appDirWritable: true,
+    systemInstallDirExists: true,
+    systemSessionExists: true,
+    isRoot: false,
+  });
+  assert.equal(userAndSystem.copyToAppDir, true);
+  assert.equal(userAndSystem.systemInstallRequired, false);
+  assert.equal(userAndSystem.runSystemInstaller, true);
+
+  const rootOwnedOpt = resolveUpdateTargetPlan({
+    appDir: '/opt/buildslate-de',
+    appDirWritable: false,
+    systemInstallDirExists: true,
+    systemSessionExists: true,
+    isRoot: false,
+  });
+  assert.equal(rootOwnedOpt.copyToAppDir, false);
+  assert.equal(rootOwnedOpt.systemInstallRequired, true);
+  assert.equal(rootOwnedOpt.needsElevation, true);
+});
+
 
 
 

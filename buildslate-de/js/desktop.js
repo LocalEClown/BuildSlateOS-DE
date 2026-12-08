@@ -1,4 +1,4 @@
-/* BuildSlateDE v0.7.9 — Native Linux Desktop Environment Shell Controller
+/* BuildSlateDE v0.7.10 — Native Linux Desktop Environment Shell Controller
  * Control Center mirrors Settings 2's exact 3-pane layout, card UI, and
  * controller/keyboard state machine (nav <-> nav-foot <-> cards <-> editing),
  * plus automatic in-app GitHub update launch + session relogin/restart.
@@ -61,11 +61,12 @@
       setUiScale: null,
       playSfx: () => {},
       onOverlayChange: () => {},
+      onUpdateChange: () => {},
     },
   };
 
   function currentVersion() {
-    const raw = (state.session && state.session.version) || (window.LIBRARY && window.LIBRARY.version) || "0.7.9";
+    const raw = (state.session && state.session.version) || (window.LIBRARY && window.LIBRARY.version) || "0.7.10";
     return String(raw).replace(/^v/i, "");
   }
 
@@ -238,6 +239,102 @@
     if (state.hubOpen) renderHub();
   }
 
+  function notifyUpdateChange() {
+    if (state.hubOpen) renderHub();
+    if (typeof state.hooks.onUpdateChange === "function") {
+      try {
+        state.hooks.onUpdateChange(getUpdateCardUiState());
+      } catch {}
+    }
+  }
+
+  function getUpdateCardUiState() {
+    const ver = String(currentVersion() || "0.7.10").replace(/^v/i, "");
+    const curTag = `v${ver}`;
+    const upd = state.updateInfo || null;
+    const ust = state.updateStatus || null;
+    const stage = String((ust && ust.stage) || "idle");
+    const stageFallbackPct = {
+      checking: 15,
+      starting: 8,
+      downloading: 35,
+      extracting: 68,
+      installing: 86,
+      restarting: 100,
+      done: 100,
+    };
+    const isBusy = Boolean((ust && ust.running) || stage === "checking" || stage === "restarting" || stage === "done");
+
+    if (isBusy) {
+      const rawPct = ust && typeof ust.progressPct === "number" && Number.isFinite(ust.progressPct)
+        ? ust.progressPct
+        : (stageFallbackPct[stage] ?? 20);
+      const pct = Math.max(2, Math.min(100, Math.round(rawPct)));
+      const targetVer = String((ust && ust.latestVersion) || (upd && upd.latestVersion) || curTag);
+      const stageWords = {
+        checking: "Checking for updates…",
+        starting: `Starting update ${targetVer}…`,
+        downloading: `Downloading ${targetVer}…`,
+        extracting: `Extracting ${targetVer}…`,
+        installing: `Installing ${targetVer}…`,
+        restarting: `Installed ${targetVer} · Restarting…`,
+        done: `Installed ${targetVer} · Complete`,
+      };
+      const actionLabel = stage === "checking"
+        ? "Checking…"
+        : (stage === "restarting" || stage === "done")
+          ? "Restarting…"
+          : `Updating… ${pct}%`;
+      return {
+        mode: "busy",
+        label: stage === "checking" ? "Checking for Updates" : `Updating BuildSlateDE (${targetVer})`,
+        desc: String((ust && ust.message) || stageWords[stage] || "Updating BuildSlateDE…"),
+        actionLabel,
+        actionVariant: "busy",
+        disabled: true,
+        progressPct: pct,
+        progressLabel: `${stageWords[stage] || "Updating…"} (${pct}%)`,
+      };
+    }
+
+    if (upd && upd.updateAvailable) {
+      const latestTag = String(upd.latestVersion || curTag);
+      const errMsg = stage === "error" && ust && (ust.error || ust.message);
+      return {
+        mode: "install",
+        label: `Update Available (${latestTag})`,
+        desc: errMsg
+          ? `${errMsg} — press Install and Update to retry.`
+          : `New release ${latestTag} found (Installed: ${upd.currentVersion || curTag}). Press Install and Update to apply and relogin.`,
+        actionLabel: "Install and Update",
+        actionVariant: "ready",
+        disabled: false,
+        progressPct: null,
+        progressLabel: "",
+      };
+    }
+
+    let desc = `Installed: ${curTag} · Repository: LocalEClown/BuildSlateOS-DE`;
+    if (stage === "error" && ust && (ust.error || ust.message)) {
+      desc = String(ust.error || ust.message);
+    } else if (ust && ust.message) {
+      desc = String(ust.message);
+    } else if (upd) {
+      desc = `Up to date: ${upd.latestVersion || curTag} (Installed: ${upd.currentVersion || curTag})`;
+    }
+
+    return {
+      mode: "check",
+      label: "System Update",
+      desc,
+      actionLabel: "Check Updates",
+      actionVariant: "default",
+      disabled: false,
+      progressPct: null,
+      progressLabel: "",
+    };
+  }
+
   /* ---------- Live In-App Updater ---------- */
   function stopUpdatePoller() {
     if (state.updatePollTimer) {
@@ -252,9 +349,7 @@
       const st = await apiGet("/api/desktop/update/status");
       if (!st || !st.ok) return;
       state.updateStatus = st;
-      if (state.hubOpen && (DE_TABS[state.hubCatIdx] || {}).id === "session") {
-        renderHub();
-      }
+      notifyUpdateChange();
       if (!st.running) {
         stopUpdatePoller();
         if (st.stage === "restarting" || st.stage === "done") {
@@ -266,17 +361,19 @@
           state.hooks.toast(st.error || st.message || "Update failed");
         }
       }
-    }, 450);
+    }, 350);
   }
 
   async function checkUpdates() {
+    if (state.updateStatus && state.updateStatus.running) return;
     state.updateStatus = {
       ok: true,
       running: true,
       stage: "checking",
+      progressPct: 15,
       message: "Checking LocalEClown/BuildSlateOS-DE releases on GitHub…",
     };
-    renderHub();
+    notifyUpdateChange();
     const res = await apiGet("/api/desktop/update/check");
     if (res && res.ok) {
       state.updateInfo = res;
@@ -284,20 +381,26 @@
         ok: true,
         running: false,
         stage: "checked",
+        progressPct: 0,
         message: res.updateAvailable
           ? `New release ${res.latestVersion} is ready (Installed: ${res.currentVersion})`
           : `Up to date: ${res.latestVersion} (Current: ${res.currentVersion})`,
       };
-      state.hooks.toast(`Latest release: ${res.latestVersion}`);
+      state.hooks.toast(
+        res.updateAvailable
+          ? `Update ${res.latestVersion} found — ready to Install and Update!`
+          : `Up to date (${res.latestVersion})`
+      );
     } else {
       state.updateStatus = {
         ok: false,
         running: false,
         stage: "error",
+        progressPct: 0,
         error: "Could not reach GitHub update server",
       };
     }
-    renderHub();
+    notifyUpdateChange();
   }
 
   async function launchUpdate() {
@@ -306,17 +409,19 @@
       ok: true,
       running: true,
       stage: "starting",
+      progressPct: 8,
+      latestVersion: (state.updateInfo && state.updateInfo.latestVersion) || `v${currentVersion()}`,
       message: "Launching in-app update from LocalEClown/BuildSlateOS-DE…",
     };
-    renderHub();
-    state.hooks.toast("Launching BuildSlateDE update…");
+    notifyUpdateChange();
+    state.hooks.toast("Installing BuildSlateDE update…");
     const r = await apiPost("/api/desktop/update/apply", {
       assetUrl: (state.updateInfo && state.updateInfo.assetUrl) || "",
       latestVersion: (state.updateInfo && state.updateInfo.latestVersion) || "",
     });
     if (r.ok) {
       state.updateStatus = r.data;
-      renderHub();
+      notifyUpdateChange();
       if (r.data && r.data.running) {
         startUpdatePoller();
       } else if (r.data && (r.data.stage === "restarting" || r.data.stage === "done")) {
@@ -330,10 +435,11 @@
         ok: false,
         running: false,
         stage: "error",
+        progressPct: 0,
         error: (r.data && (r.data.error || r.data.message)) || "Update failed to launch",
       };
       state.hooks.toast(state.updateStatus.error);
-      renderHub();
+      notifyUpdateChange();
     }
   }
 
@@ -423,17 +529,7 @@
         availableSessions: [],
       };
       const otherSessions = (s.availableSessions || []).filter((x) => !x.active);
-      const upd = state.updateInfo;
-      const ust = state.updateStatus;
-      const isUpdating = Boolean(ust && ust.running);
-      let updateDesc = `Installed: v${ver} · Repository: LocalEClown/BuildSlateOS-DE`;
-      if (ust && ust.message) updateDesc = ust.message;
-      else if (ust && ust.error) updateDesc = ust.error;
-      else if (upd) {
-        updateDesc = upd.updateAvailable
-          ? `Update available: ${upd.latestVersion} (Current: ${upd.currentVersion})`
-          : `Latest Release: ${upd.latestVersion} (Current: ${upd.currentVersion})`;
-      }
+      const updUi = getUpdateCardUiState();
 
       const compOpts = [
         { value: "auto", label: "Auto (kwin_wayland → labwc)" },
@@ -454,22 +550,19 @@
       const cards = [
         {
           sectionHeader: "System Update (LocalEClown/BuildSlateOS-DE)",
-          label: "Check for Updates",
-          desc: updateDesc,
+          label: updUi.label,
+          desc: updUi.desc,
+          progressPct: updUi.progressPct,
+          progressLabel: updUi.progressLabel,
           action: true,
-          getActionLabel: () => (ust && ust.stage === "checking" ? "Checking…" : "Check Updates"),
-          run: () => checkUpdates(),
-        },
-        {
-          label: upd && upd.updateAvailable
-            ? `Install Update (${upd.latestVersion}) & Relogin`
-            : "Install Latest Update & Relogin",
-          desc: isUpdating
-            ? ((ust && ust.message) || "Applying update…")
-            : "Downloads, extracts, installs, and logs out / restarts session automatically if needed",
-          action: true,
-          getActionLabel: () => (isUpdating ? "Updating…" : "Launch Update"),
-          run: () => launchUpdate(),
+          actionVariant: updUi.actionVariant,
+          actionDisabled: updUi.disabled,
+          getActionLabel: () => updUi.actionLabel,
+          run: () => {
+            if (updUi.disabled) return;
+            if (updUi.mode === "install") launchUpdate();
+            else checkUpdates();
+          },
         },
         {
           sectionHeader: "Compositor & Native Shell Host",
@@ -1346,10 +1439,24 @@
         info.appendChild(desc);
       }
       if (typeof s.progressPct === "number") {
+        const pct = Math.max(0, Math.min(100, Math.round(s.progressPct)));
+        const wrap = document.createElement("div");
+        wrap.className = "s2-update-prog-wrap";
+        if (s.progressLabel) {
+          const meta = document.createElement("div");
+          meta.className = "s2-update-prog-meta tabular";
+          meta.innerHTML = `<span>${escHtml(s.progressLabel)}</span><span>${pct}%</span>`;
+          wrap.appendChild(meta);
+        }
         const bar = document.createElement("div");
         bar.className = "de-drive-bar s2-card-progress";
-        bar.innerHTML = `<div class="de-drive-fill" style="width:${Math.max(0, Math.min(100, s.progressPct))}%"></div>`;
-        info.appendChild(bar);
+        bar.setAttribute("role", "progressbar");
+        bar.setAttribute("aria-valuemin", "0");
+        bar.setAttribute("aria-valuemax", "100");
+        bar.setAttribute("aria-valuenow", String(pct));
+        bar.innerHTML = `<div class="de-drive-fill" style="width:${pct}%"></div>`;
+        wrap.appendChild(bar);
+        info.appendChild(wrap);
       }
       card.appendChild(info);
 
@@ -1489,14 +1596,17 @@
         });
       } else if (s.action) {
         const act = document.createElement("span");
-        act.className = "srow-act";
+        const variant = s.actionVariant || "";
+        act.className = "srow-act"
+          + (variant === "ready" ? " update-ready" : "")
+          + (s.actionDisabled ? " disabled" : "");
         act.innerHTML = `<span>${escHtml(s.getActionLabel ? s.getActionLabel() : "Open")}</span>${ARROW_RIGHT_SVG}`;
         card.appendChild(act);
         card.addEventListener("click", () => {
           state.hubPane = "cards";
           state.hubCardIdx = k;
           state.hubEditing = false;
-          if (typeof s.run === "function") s.run();
+          if (!s.actionDisabled && typeof s.run === "function") s.run();
           updateHubFocusOnly();
         });
       } else {
@@ -2046,6 +2156,9 @@
     refreshNotifications,
     refreshWindows,
     showNotifPopup,
+    checkUpdates,
+    launchUpdate,
+    getUpdateCardUiState,
     markNotificationsRead: async () => {
       const r = await apiPost("/api/desktop/notifications/mark-read", {});
       if (r.ok) {

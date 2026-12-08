@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.9 application runtime */
+/* Main BuildSlateDE v0.7.10 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
 
@@ -6810,8 +6810,45 @@
     { value: 1.6, label: "1.6× (Grandiose)" },
   ];
 
+  const getSettingsUpdateUi = () => {
+    if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
+      return window.DesktopShell.getUpdateCardUiState();
+    }
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.10";
+    return {
+      mode: "check",
+      label: "System Update",
+      desc: `Installed: v${ver} · Repository: LocalEClown/BuildSlateOS-DE`,
+      actionLabel: "Check Updates",
+      actionVariant: "default",
+      disabled: false,
+      progressPct: null,
+      progressLabel: "",
+    };
+  };
+
   const SETTINGS = [
     /* --- Native Linux Desktop Environment --- */
+    {
+      group: "desktop",
+      label: "System Update",
+      getLabel: () => getSettingsUpdateUi().label,
+      desc: "Check for new BuildSlateDE releases on GitHub and install updates automatically",
+      getDesc: () => getSettingsUpdateUi().desc,
+      getProgressPct: () => getSettingsUpdateUi().progressPct,
+      getProgressLabel: () => getSettingsUpdateUi().progressLabel,
+      action: true,
+      getActionVariant: () => getSettingsUpdateUi().actionVariant,
+      isActionDisabled: () => getSettingsUpdateUi().disabled,
+      getActionLabel: () => getSettingsUpdateUi().actionLabel,
+      run: () => {
+        if (!window.DesktopShell) return;
+        const u = getSettingsUpdateUi();
+        if (u.disabled) return;
+        if (u.mode === "install") window.DesktopShell.launchUpdate();
+        else window.DesktopShell.checkUpdates();
+      },
+    },
     {
       group: "desktop",
       label: "Desktop Control Center",
@@ -7744,12 +7781,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.9"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.9"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.10"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.10"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.9";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.10";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -7764,7 +7801,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.9"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.10"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -8187,7 +8224,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.9");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.10");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -8271,13 +8308,36 @@
       info.className = "srow-info";
       const lbl = document.createElement("div");
       lbl.className = "srow-label";
-      lbl.textContent = s.label;
+      lbl.textContent = typeof s.getLabel === "function" ? s.getLabel() : s.label;
       info.appendChild(lbl);
-      if (s.desc) {
+      const cardDesc = typeof s.getDesc === "function" ? s.getDesc() : s.desc;
+      if (cardDesc) {
         const desc = document.createElement("div");
         desc.className = "srow-desc";
-        desc.textContent = s.desc;
+        desc.textContent = cardDesc;
         info.appendChild(desc);
+      }
+      const progPct = typeof s.getProgressPct === "function" ? s.getProgressPct() : s.progressPct;
+      if (typeof progPct === "number") {
+        const pct = Math.max(0, Math.min(100, Math.round(progPct)));
+        const progLbl = typeof s.getProgressLabel === "function" ? s.getProgressLabel() : (s.progressLabel || "");
+        const wrap = document.createElement("div");
+        wrap.className = "s2-update-prog-wrap";
+        if (progLbl) {
+          const meta = document.createElement("div");
+          meta.className = "s2-update-prog-meta tabular";
+          meta.innerHTML = `<span>${escapeHtml(progLbl)}</span><span>${pct}%</span>`;
+          wrap.appendChild(meta);
+        }
+        const bar = document.createElement("div");
+        bar.className = "de-drive-bar s2-card-progress";
+        bar.setAttribute("role", "progressbar");
+        bar.setAttribute("aria-valuemin", "0");
+        bar.setAttribute("aria-valuemax", "100");
+        bar.setAttribute("aria-valuenow", String(pct));
+        bar.innerHTML = `<div class="de-drive-fill" style="width:${pct}%"></div>`;
+        wrap.appendChild(bar);
+        info.appendChild(wrap);
       }
       r.appendChild(info);
 
@@ -8429,12 +8489,16 @@
         });
       } else if (s.action) {
         const act = document.createElement("span");
-        act.className = "srow-act";
+        const variant = typeof s.getActionVariant === "function" ? s.getActionVariant() : (s.actionVariant || "");
+        const disabled = typeof s.isActionDisabled === "function" ? s.isActionDisabled() : Boolean(s.actionDisabled);
+        act.className = "srow-act"
+          + (variant === "ready" ? " update-ready" : "")
+          + (disabled ? " disabled" : "");
         act.innerHTML = `<span>${escapeHtml(s.getActionLabel ? s.getActionLabel() : "Run")}</span>${ARROW_RIGHT_SVG}`;
         r.appendChild(act);
         r.addEventListener("click", () => {
           sIdx = k;
-          s.run();
+          if (!disabled) s.run();
           if (zone === "settings") { renderSettings(); scheduleSave(); }
         });
       } else {
@@ -8733,13 +8797,36 @@
       info.className = "s2-card-info";
       const lbl = document.createElement("div");
       lbl.className = "s2-card-label";
-      lbl.textContent = s.label;
+      lbl.textContent = typeof s.getLabel === "function" ? s.getLabel() : s.label;
       info.appendChild(lbl);
-      if (s.desc) {
+      const cardDesc = typeof s.getDesc === "function" ? s.getDesc() : s.desc;
+      if (cardDesc) {
         const desc = document.createElement("div");
         desc.className = "s2-card-desc";
-        desc.textContent = s.desc;
+        desc.textContent = cardDesc;
         info.appendChild(desc);
+      }
+      const progPct = typeof s.getProgressPct === "function" ? s.getProgressPct() : s.progressPct;
+      if (typeof progPct === "number") {
+        const pct = Math.max(0, Math.min(100, Math.round(progPct)));
+        const progLbl = typeof s.getProgressLabel === "function" ? s.getProgressLabel() : (s.progressLabel || "");
+        const wrap = document.createElement("div");
+        wrap.className = "s2-update-prog-wrap";
+        if (progLbl) {
+          const meta = document.createElement("div");
+          meta.className = "s2-update-prog-meta tabular";
+          meta.innerHTML = `<span>${escapeHtml(progLbl)}</span><span>${pct}%</span>`;
+          wrap.appendChild(meta);
+        }
+        const bar = document.createElement("div");
+        bar.className = "de-drive-bar s2-card-progress";
+        bar.setAttribute("role", "progressbar");
+        bar.setAttribute("aria-valuemin", "0");
+        bar.setAttribute("aria-valuemax", "100");
+        bar.setAttribute("aria-valuenow", String(pct));
+        bar.innerHTML = `<div class="de-drive-fill" style="width:${pct}%"></div>`;
+        wrap.appendChild(bar);
+        info.appendChild(wrap);
       }
       card.appendChild(info);
 
@@ -8906,14 +8993,18 @@
         });
       } else if (s.action) {
         const act = document.createElement("span");
-        act.className = "srow-act";
+        const variant = typeof s.getActionVariant === "function" ? s.getActionVariant() : (s.actionVariant || "");
+        const disabled = typeof s.isActionDisabled === "function" ? s.isActionDisabled() : Boolean(s.actionDisabled);
+        act.className = "srow-act"
+          + (variant === "ready" ? " update-ready" : "")
+          + (disabled ? " disabled" : "");
         act.innerHTML = `<span>${escapeHtml(s.getActionLabel ? s.getActionLabel() : "Open")}</span>${ARROW_RIGHT_SVG}`;
         card.appendChild(act);
         card.addEventListener("click", () => {
           s2Pane = "cards";
           sIdx = k;
           s2Editing = false;
-          s.run();
+          if (!disabled) s.run();
           if (zone === "settings") { renderSettings2(); scheduleSave(); }
         });
       } else {
@@ -15034,6 +15125,9 @@
         playSfx: (k) => window.LauncherAudio.playSfx(k, ui.audio),
         onOverlayChange: () => {
           if (!window.DesktopShell.isOpen()) updateFocusVisuals();
+        },
+        onUpdateChange: () => {
+          if (zone === "settings") renderActiveSettings();
         },
       });
     }

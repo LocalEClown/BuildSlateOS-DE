@@ -95,7 +95,7 @@ export function buildWaylandSessionDesktopEntry(execPath = '/usr/local/bin/build
   const safeExec = execPath.replace(/[\r\n]/g, '').trim() || '/usr/local/bin/buildslate-de-session';
   return [
     '[Desktop Entry]',
-    'Name=BuildSlateDE (v0.7.9 — Wayland)',
+    'Name=BuildSlateDE (v0.7.10 — Wayland)',
     'Comment=Native 10-foot Linux gaming & living-room desktop environment',
     `Exec=${safeExec} --wayland`,
     `TryExec=${safeExec}`,
@@ -110,7 +110,7 @@ export function buildX11SessionDesktopEntry(execPath = '/usr/local/bin/buildslat
   const safeExec = execPath.replace(/[\r\n]/g, '').trim() || '/usr/local/bin/buildslate-de-session';
   return [
     '[Desktop Entry]',
-    'Name=BuildSlateDE (v0.7.9 — X11 Fallback)',
+    'Name=BuildSlateDE (v0.7.10 — X11 Fallback)',
     'Comment=Native 10-foot Linux desktop environment over X11/Openbox',
     `Exec=${safeExec} --x11`,
     `TryExec=${safeExec}`,
@@ -200,7 +200,7 @@ export function pushDesktopNotification(
 ): { list: DesktopNotification[]; shouldPopToast: boolean; created: DesktopNotification } {
   const created: DesktopNotification = {
     id: input.id || `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    app: String(input.app || 'BuildSlateDE (v0.7.9)').slice(0, 48),
+    app: String(input.app || 'BuildSlateDE (v0.7.10)').slice(0, 48),
     title: String(input.title || 'Notification').slice(0, 120),
     body: String(input.body || '').slice(0, 320),
     urgency: input.urgency === 'critical' || input.urgency === 'low' ? input.urgency : 'normal',
@@ -657,6 +657,156 @@ export function pickUpdateReleaseAsset(
   }
   return fallbackUrl;
 }
+
+export interface UpdateReleaseInfo {
+  currentVersion?: string;
+  latestVersion?: string;
+  updateAvailable?: boolean;
+}
+
+export interface UpdateRuntimeStatus {
+  ok?: boolean;
+  running?: boolean;
+  stage?: string;
+  message?: string;
+  error?: string;
+  latestVersion?: string;
+  progressPct?: number;
+}
+
+export interface UpdateCardUiState {
+  mode: 'check' | 'install' | 'busy';
+  label: string;
+  desc: string;
+  actionLabel: string;
+  actionVariant: 'default' | 'ready' | 'busy';
+  disabled: boolean;
+  progressPct: number | null;
+  progressLabel: string;
+}
+
+export function deriveUpdateCardState(
+  updateInfo: UpdateReleaseInfo | null | undefined,
+  updateStatus: UpdateRuntimeStatus | null | undefined,
+  currentVersion: string,
+): UpdateCardUiState {
+  const ver = String(currentVersion || '0.7.10').replace(/^v/i, '');
+  const curTag = `v${ver}`;
+  const upd = updateInfo || null;
+  const ust = updateStatus || null;
+  const stage = String(ust?.stage || 'idle');
+  const stageFallbackPct: Record<string, number> = {
+    checking: 15,
+    starting: 8,
+    downloading: 35,
+    extracting: 68,
+    installing: 86,
+    restarting: 100,
+    done: 100,
+  };
+  const isBusy = Boolean(ust?.running || stage === 'checking' || stage === 'restarting' || stage === 'done');
+
+  if (isBusy) {
+    const rawPct = typeof ust?.progressPct === 'number' && Number.isFinite(ust.progressPct)
+      ? ust.progressPct
+      : (stageFallbackPct[stage] ?? 20);
+    const pct = Math.max(2, Math.min(100, Math.round(rawPct)));
+    const targetVer = String(ust?.latestVersion || upd?.latestVersion || curTag);
+    const stageWords: Record<string, string> = {
+      checking: 'Checking for updates…',
+      starting: `Starting update ${targetVer}…`,
+      downloading: `Downloading ${targetVer}…`,
+      extracting: `Extracting ${targetVer}…`,
+      installing: `Installing ${targetVer}…`,
+      restarting: `Installed ${targetVer} · Restarting…`,
+      done: `Installed ${targetVer} · Complete`,
+    };
+    const actionLabel = stage === 'checking'
+      ? 'Checking…'
+      : (stage === 'restarting' || stage === 'done')
+        ? 'Restarting…'
+        : `Updating… ${pct}%`;
+    return {
+      mode: 'busy',
+      label: stage === 'checking' ? 'Checking for Updates' : `Updating BuildSlateDE (${targetVer})`,
+      desc: String(ust?.message || stageWords[stage] || 'Updating BuildSlateDE…'),
+      actionLabel,
+      actionVariant: 'busy',
+      disabled: true,
+      progressPct: pct,
+      progressLabel: `${stageWords[stage] || 'Updating…'} (${pct}%)`,
+    };
+  }
+
+  if (upd && upd.updateAvailable) {
+    const latestTag = String(upd.latestVersion || curTag);
+    const errMsg = stage === 'error' && (ust?.error || ust?.message);
+    return {
+      mode: 'install',
+      label: `Update Available (${latestTag})`,
+      desc: errMsg
+        ? `${errMsg} — press Install and Update to retry.`
+        : `New release ${latestTag} found (Installed: ${upd.currentVersion || curTag}). Press Install and Update to apply and relogin.`,
+      actionLabel: 'Install and Update',
+      actionVariant: 'ready',
+      disabled: false,
+      progressPct: null,
+      progressLabel: '',
+    };
+  }
+
+  let desc = `Installed: ${curTag} · Repository: LocalEClown/BuildSlateOS-DE`;
+  if (stage === 'error' && (ust?.error || ust?.message)) {
+    desc = String(ust.error || ust.message);
+  } else if (ust?.message) {
+    desc = String(ust.message);
+  } else if (upd) {
+    desc = `Up to date: ${upd.latestVersion || curTag} (Installed: ${upd.currentVersion || curTag})`;
+  }
+
+  return {
+    mode: 'check',
+    label: 'System Update',
+    desc,
+    actionLabel: 'Check Updates',
+    actionVariant: 'default',
+    disabled: false,
+    progressPct: null,
+    progressLabel: '',
+  };
+}
+
+export interface UpdateTargetPlanInput {
+  appDir: string;
+  appDirWritable: boolean;
+  systemInstallDirExists: boolean;
+  systemSessionExists: boolean;
+  isRoot: boolean;
+}
+
+export interface UpdateTargetPlan {
+  copyToAppDir: boolean;
+  runSystemInstaller: boolean;
+  systemInstallRequired: boolean;
+  needsElevation: boolean;
+}
+
+export function resolveUpdateTargetPlan(input: UpdateTargetPlanInput): UpdateTargetPlan {
+  const normAppDir = String(input.appDir || '').replace(/\/+$/, '');
+  const isOptDir = normAppDir === '/opt/buildslate-de';
+  const copyToAppDir = Boolean(input.appDirWritable);
+  const hasSystemInstall = Boolean(input.systemInstallDirExists || input.systemSessionExists || isOptDir);
+  const systemInstallRequired = !copyToAppDir || isOptDir;
+  const runSystemInstaller = systemInstallRequired || hasSystemInstall;
+  const needsElevation = !input.isRoot && runSystemInstaller && (!copyToAppDir || hasSystemInstall);
+  return {
+    copyToAppDir,
+    runSystemInstaller,
+    systemInstallRequired,
+    needsElevation,
+  };
+}
+
 
 
 

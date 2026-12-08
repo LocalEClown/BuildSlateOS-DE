@@ -44,7 +44,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeou
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.9"
+VERSION = "0.7.10"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "custom-launcher")
@@ -7493,15 +7493,24 @@ def _perform_power_action(action, target_session="plasma"):
                 time.sleep(0.35)
                 _terminate_launcher_browsers()
                 try:
-                    subprocess.Popen([sys.executable] + sys.argv, start_new_session=True)
-                except Exception:
-                    pass
-                try:
                     if _SERVER_REF:
                         _SERVER_REF.shutdown()
+                        _SERVER_REF.server_close()
                 except Exception:
                     pass
-                os._exit(0)
+                time.sleep(0.25)
+                entry_py = os.path.abspath(os.path.join(APP_DIR, "launcher.py"))
+                if not os.path.isfile(entry_py):
+                    entry_py = os.path.abspath(sys.argv[0])
+                relaunch_argv = [sys.executable, entry_py] + list(sys.argv[1:])
+                try:
+                    os.execv(sys.executable, relaunch_argv)
+                except Exception:
+                    try:
+                        subprocess.Popen(relaunch_argv, start_new_session=True)
+                    except Exception:
+                        pass
+                    os._exit(0)
             threading.Thread(target=_do_restart, daemon=True).start()
         return True, "Restarting BuildSlateDE shell…"
     if act in ("exit", "logout"):
@@ -7768,6 +7777,10 @@ _DE_UPDATE_STATE = {
     "ok": True,
     "running": False,
     "stage": "idle",
+    "stageLabel": "Idle",
+    "progressPct": 0,
+    "downloadedBytes": 0,
+    "totalBytes": 0,
     "message": "",
     "error": "",
     "latestVersion": "v" + VERSION,
@@ -7876,6 +7889,120 @@ def _copy_de_tree(src_dir, dst_dir):
                     shutil.copy2(sp, os.path.join(d_sub, fn))
 
 
+def _read_launcher_version(launcher_path):
+    try:
+        with open(launcher_path, "r", encoding="utf-8", errors="ignore") as f:
+            head = f.read(4096)
+        m = re.search(r'^VERSION\s*=\s*["\']([^"\']+)["\']', head, re.M)
+        if m:
+            return m.group(1).strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _chmod_de_tree_exec(target_dir):
+    for rel in (
+        "launcher.py",
+        "install-de.sh",
+        "session/buildslate-de-session",
+        "session/buildslate-de-inner",
+        "session/buildslate-de-shell.py",
+    ):
+        p = os.path.join(target_dir, rel)
+        if os.path.isfile(p):
+            try:
+                os.chmod(p, 0o755)
+            except Exception:
+                pass
+
+
+def _run_system_installer_elevated(installer_path):
+    os.chmod(installer_path, 0o755)
+    base_cmd = ["bash", installer_path, "--skip-deps"]
+
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        res = subprocess.run(base_cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180)
+        if res.returncode == 0:
+            return True, ""
+        err = (res.stderr or res.stdout or "Installer returned non-zero exit status").strip()
+        return False, (err.splitlines()[-1] if err else "Installer failed")
+
+    # 1. Try non-interactive sudo first (zero popup if NOPASSWD sudo is configured)
+    if shutil.which("sudo"):
+        try:
+            r_nopw = subprocess.run(
+                ["sudo", "-n"] + base_cmd,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+            if r_nopw.returncode == 0:
+                return True, ""
+        except Exception:
+            pass
+
+    last_err = ""
+    # 2. Try graphical Polkit (pkexec) when display session is available
+    has_display = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+    if shutil.which("pkexec") and has_display:
+        try:
+            r_pk = subprocess.run(
+                ["pkexec"] + base_cmd,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+            if r_pk.returncode == 0:
+                return True, ""
+            pk_msg = (r_pk.stderr or r_pk.stdout or "").strip()
+            last_err = pk_msg.splitlines()[-1] if pk_msg else ("pkexec failed (%s)" % r_pk.returncode)
+            # Explicit user cancel from Polkit (126) -> don't prompt a second time via kdialog/zenity
+            if r_pk.returncode == 126 and "dismiss" in pk_msg.lower():
+                return False, "Authentication cancelled"
+        except Exception as e:
+            last_err = str(e)
+
+    # 3. Fallback graphical SUDO_ASKPASS prompt (handles sessions without active Polkit GUI agent)
+    if shutil.which("sudo") and has_display:
+        askpass_helper = None
+        if shutil.which("kdialog"):
+            askpass_helper = 'exec kdialog --title "BuildSlateDE Update" --password "Administrator password required to install BuildSlateDE update:"'
+        elif shutil.which("zenity"):
+            askpass_helper = 'exec zenity --password --title="BuildSlateDE System Update"'
+        if askpass_helper:
+            ask_fd, ask_path = tempfile.mkstemp(prefix="bsde-askpass-", suffix=".sh")
+            try:
+                with os.fdopen(ask_fd, "w") as af:
+                    af.write("#!/usr/bin/env bash\n" + askpass_helper + "\n")
+                os.chmod(ask_path, 0o700)
+                env = dict(os.environ)
+                env["SUDO_ASKPASS"] = ask_path
+                r_ask = subprocess.run(
+                    ["sudo", "-A", "-E"] + base_cmd,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=180,
+                    env=env,
+                )
+                if r_ask.returncode == 0:
+                    return True, ""
+                ask_msg = (r_ask.stderr or r_ask.stdout or "").strip()
+                last_err = ask_msg.splitlines()[-1] if ask_msg else last_err
+            except Exception as e:
+                last_err = str(e)
+            finally:
+                try:
+                    os.unlink(ask_path)
+                except Exception:
+                    pass
+
+    return False, (last_err or "Administrator permission required to update /opt/buildslate-de")
+
+
 def _desktop_apply_update(req_body=None):
     with _DE_UPDATE_LOCK:
         if _DE_UPDATE_STATE.get("running"):
@@ -7885,13 +8012,17 @@ def _desktop_apply_update(req_body=None):
     info = _desktop_check_update()
     target_version = str(body.get("latestVersion") or info.get("latestVersion") or ("v" + VERSION))
     asset_url = str(body.get("assetUrl") or info.get("assetUrl") or "https://github.com/LocalEClown/BuildSlateOS-DE/archive/refs/heads/main.tar.gz").strip()
-    if not asset_url.startswith(("https://github.com/", "https://objects.githubusercontent.com/")):
+    if not asset_url.startswith(("https://github.com/", "https://objects.githubusercontent.com/", "https://release-assets.githubusercontent.com/", "https://codeload.github.com/")):
         asset_url = "https://github.com/LocalEClown/BuildSlateOS-DE/archive/refs/heads/main.tar.gz"
 
     _set_de_update_state(
         ok=True,
         running=True,
         stage="downloading",
+        stageLabel="Downloading",
+        progressPct=10,
+        downloadedBytes=0,
+        totalBytes=0,
         message="Downloading BuildSlateDE %s from LocalEClown/BuildSlateOS-DE…" % target_version,
         error="",
         latestVersion=target_version,
@@ -7908,11 +8039,50 @@ def _desktop_apply_update(req_body=None):
             os.makedirs(extract_dir, exist_ok=True)
 
             req = urllib.request.Request(asset_url, headers={"User-Agent": "BuildSlateDE/" + VERSION})
-            with urllib.request.urlopen(req, timeout=45) as resp, open(archive_path, "wb") as out_f:
-                shutil.copyfileobj(resp, out_f)
+            with urllib.request.urlopen(req, timeout=60) as resp, open(archive_path, "wb") as out_f:
+                try:
+                    total_bytes = int(resp.headers.get("Content-Length") or 0)
+                except Exception:
+                    total_bytes = 0
+                downloaded = 0
+                last_pct = 10
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    out_f.write(chunk)
+                    downloaded += len(chunk)
+                    if total_bytes > 0:
+                        pct = 10 + int((downloaded / float(total_bytes)) * 48.0)
+                        pct = max(10, min(58, pct))
+                        if pct >= last_pct + 3 or downloaded >= total_bytes:
+                            last_pct = pct
+                            mb_done = downloaded / (1024.0 * 1024.0)
+                            mb_tot = total_bytes / (1024.0 * 1024.0)
+                            _set_de_update_state(
+                                stage="downloading",
+                                stageLabel="Downloading",
+                                progressPct=pct,
+                                downloadedBytes=downloaded,
+                                totalBytes=total_bytes,
+                                message="Downloading %s… %d%% (%.1f / %.1f MB)" % (target_version, pct, mb_done, mb_tot),
+                            )
+                    else:
+                        pct = min(56, 12 + int(downloaded / (384 * 1024)))
+                        if pct > last_pct:
+                            last_pct = pct
+                            _set_de_update_state(
+                                stage="downloading",
+                                stageLabel="Downloading",
+                                progressPct=pct,
+                                downloadedBytes=downloaded,
+                                message="Downloading %s… (%.1f MB)" % (target_version, downloaded / (1024.0 * 1024.0)),
+                            )
 
             _set_de_update_state(
                 stage="extracting",
+                stageLabel="Extracting",
+                progressPct=65,
                 message="Extracting BuildSlateDE %s update package…" % target_version,
             )
 
@@ -7927,47 +8097,86 @@ def _desktop_apply_update(req_body=None):
             src_de = _find_extracted_de_dir(extract_dir)
             if not src_de:
                 raise RuntimeError("Downloaded package did not contain buildslate-de runtime files.")
+            new_ver = _read_launcher_version(os.path.join(src_de, "launcher.py")) or target_version
 
             _set_de_update_state(
                 stage="installing",
+                stageLabel="Installing",
+                progressPct=80,
                 message="Installing BuildSlateDE %s…" % target_version,
             )
 
-            is_system_install = (
-                os.environ.get("COUCH_DE_SESSION") == "1"
-                or os.path.abspath(APP_DIR) == "/opt/buildslate-de"
-                or os.path.isfile("/usr/share/wayland-sessions/buildslate-de.desktop")
+            norm_app_dir = os.path.abspath(APP_DIR).rstrip("/")
+            app_writable = os.access(APP_DIR, os.W_OK)
+            has_sys_install = (
+                os.path.isfile("/usr/share/wayland-sessions/buildslate-de.desktop")
+                or os.path.isfile("/usr/local/bin/buildslate-de-session")
+                or os.path.isdir("/opt/buildslate-de")
+                or norm_app_dir == "/opt/buildslate-de"
+            )
+            installer_path = os.path.join(src_de, "install-de.sh")
+            installed_ok = False
+
+            # Always update writable local/user APP_DIR directly first so active user installs never go stale
+            if app_writable:
+                _copy_de_tree(src_de, APP_DIR)
+                _chmod_de_tree_exec(APP_DIR)
+                installed_ok = True
+                _set_de_update_state(
+                    progressPct=88,
+                    message="Updated local BuildSlateDE files (%s)…" % new_ver,
+                )
+                if has_sys_install and norm_app_dir != "/opt/buildslate-de" and os.path.isfile(installer_path):
+                    _set_de_update_state(
+                        progressPct=92,
+                        message="Syncing system Desktop Environment session…",
+                    )
+                    ok_sys, sys_err = _run_system_installer_elevated(installer_path)
+                    if not ok_sys:
+                        log("System session sync skipped/failed after local update:", sys_err)
+
+            if not app_writable or (has_sys_install and norm_app_dir == "/opt/buildslate-de"):
+                if not os.path.isfile(installer_path):
+                    raise RuntimeError("Update package is missing install-de.sh")
+                ok_sys, sys_err = _run_system_installer_elevated(installer_path)
+                if not ok_sys:
+                    raise RuntimeError(sys_err)
+                installed_ok = True
+
+            if not installed_ok:
+                raise PermissionError("BuildSlateDE directory is not writable and system installer could not run.")
+
+            # Verify updated launcher.py version on disk before celebrating
+            verify_target = os.path.join("/opt/buildslate-de" if not app_writable else APP_DIR, "launcher.py")
+            disk_ver = _read_launcher_version(verify_target)
+            if new_ver and disk_ver and disk_ver != new_ver:
+                raise RuntimeError("Install finished but %s still reports v%s instead of v%s" % (verify_target, disk_ver, new_ver))
+
+            _set_de_update_state(
+                stage="installing",
+                stageLabel="Finalizing",
+                progressPct=96,
+                message="Finalizing BuildSlateDE %s installation…" % target_version,
             )
 
-            installer_path = os.path.join(src_de, "install-de.sh")
-            if is_system_install and os.path.isfile(installer_path):
-                res = subprocess.run(["bash", installer_path, "--skip-deps"], capture_output=True, text=True, timeout=180)
-                if res.returncode != 0:
-                    err_msg = (res.stderr or res.stdout or "System installer returned non-zero exit status").strip().splitlines()[-1]
-                    raise RuntimeError(err_msg)
-            elif os.access(APP_DIR, os.W_OK):
-                _copy_de_tree(src_de, APP_DIR)
-            elif os.path.isfile(installer_path):
-                res = subprocess.run(["bash", installer_path, "--skip-deps"], capture_output=True, text=True, timeout=180)
-                if res.returncode != 0:
-                    err_msg = (res.stderr or res.stdout or "Installer returned non-zero exit status").strip().splitlines()[-1]
-                    raise RuntimeError(err_msg)
-            else:
-                raise PermissionError("BuildSlateDE directory is not writable and installer script is unavailable.")
-
-            in_de_session = os.environ.get("COUCH_DE_SESSION") == "1"
+            in_de_session = (
+                os.environ.get("BUILDSLATE_DE_SESSION") == "1"
+                or os.environ.get("COUCH_DE_SESSION") == "1"
+            )
             action_mode = "logout" if in_de_session else "restart"
             _de_push_notification(
                 "System Update",
                 "BuildSlateDE %s Installed" % target_version,
-                "Logging out to reload session…" if in_de_session else "Restarting BuildSlateDE shell…",
+                "Logging out to launch updated session…" if in_de_session else "Restarting BuildSlateDE shell…",
             )
             _set_de_update_state(
                 ok=True,
                 running=False,
                 stage="restarting",
+                stageLabel="Complete",
+                progressPct=100,
                 message=(
-                    "Updated to %s! Logging out cleanly to launch the updated session…" % target_version
+                    "Updated to %s! Logging out to launch the updated session…" % target_version
                     if in_de_session
                     else "Updated to %s! Restarting BuildSlateDE shell…" % target_version
                 ),
@@ -7983,6 +8192,8 @@ def _desktop_apply_update(req_body=None):
                 ok=False,
                 running=False,
                 stage="error",
+                stageLabel="Error",
+                progressPct=0,
                 error=str(exc) or "Update failed",
                 message="Update failed: %s" % (str(exc) or "unknown error"),
                 shouldReloadShell=False,

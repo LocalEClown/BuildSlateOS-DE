@@ -1,8 +1,12 @@
 import express, { type Request, type Response } from 'express';
+import { execFile } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { promisify } from 'util';
+
+const execFileAsync = promisify(execFile);
 import {
   cleanSgdbSearchTitle,
   CURATED_REGISTRY_CATALOG,
@@ -39,7 +43,7 @@ import {
 } from './src/logic/desktopLogic';
 
 const PORT = 3000;
-const APP_VERSION = '0.7.9';
+const APP_VERSION = '0.7.10';
 const ROOT = process.cwd();
 const LAUNCHER_DIR = path.resolve(ROOT, 'buildslate-de');
 const DEMO_ART_DIR = path.resolve(ROOT, 'public', 'demo-art');
@@ -3589,7 +3593,11 @@ function addPreviewNotification(appName: string, title: string, body: string, ur
 let previewUpdateState: {
   ok: boolean;
   running: boolean;
-  stage: 'idle' | 'downloading' | 'installing' | 'restarting' | 'error';
+  stage: 'idle' | 'downloading' | 'extracting' | 'installing' | 'restarting' | 'error';
+  stageLabel: string;
+  progressPct: number;
+  downloadedBytes: number;
+  totalBytes: number;
   message: string;
   error: string;
   latestVersion: string;
@@ -3599,6 +3607,10 @@ let previewUpdateState: {
   ok: true,
   running: false,
   stage: 'idle',
+  stageLabel: 'Idle',
+  progressPct: 0,
+  downloadedBytes: 0,
+  totalBytes: 0,
   message: '',
   error: '',
   latestVersion: `v${APP_VERSION}`,
@@ -3654,15 +3666,21 @@ app.post('/api/desktop/update/apply', async (req: Request, res: Response) => {
   }
   const latestInfo = await checkLatestReleaseInfo();
   const reqUrl = String(req.body?.assetUrl || '').trim();
-  const assetUrl = reqUrl.startsWith('https://github.com/') || reqUrl.startsWith('https://objects.githubusercontent.com/')
-    ? reqUrl
-    : latestInfo.assetUrl;
+  const allowedHost = reqUrl.startsWith('https://github.com/')
+    || reqUrl.startsWith('https://objects.githubusercontent.com/')
+    || reqUrl.startsWith('https://release-assets.githubusercontent.com/')
+    || reqUrl.startsWith('https://codeload.github.com/');
+  const assetUrl = allowedHost ? reqUrl : latestInfo.assetUrl;
   const targetVersion = String(req.body?.latestVersion || latestInfo.latestVersion || `v${APP_VERSION}`);
 
   previewUpdateState = {
     ok: true,
     running: true,
     stage: 'downloading',
+    stageLabel: 'Downloading',
+    progressPct: 10,
+    downloadedBytes: 0,
+    totalBytes: 0,
     message: `Downloading BuildSlateDE ${targetVersion} from LocalEClown/BuildSlateOS-DE…`,
     error: '',
     latestVersion: targetVersion,
@@ -3671,12 +3689,16 @@ app.post('/api/desktop/update/apply', async (req: Request, res: Response) => {
   };
 
   (async () => {
+    const stageDir = path.join(DATA_DIR, 'update-staging');
+    const extractDir = path.join(stageDir, 'extracted');
     try {
-      const stageDir = path.join(DATA_DIR, 'update-staging');
       fs.mkdirSync(stageDir, { recursive: true });
+      fs.rmSync(extractDir, { recursive: true, force: true });
+      fs.mkdirSync(extractDir, { recursive: true });
+
       const archiveFile = path.join(stageDir, `buildslate-de-${targetVersion.replace(/[^A-Za-z0-9._-]/g, '_')}.tar.gz`);
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 15000);
+      const timer = setTimeout(() => controller.abort(), 45000);
       try {
         const resp = await fetch(assetUrl, {
           headers: { 'User-Agent': `BuildSlateDE/${APP_VERSION}` },
@@ -3685,18 +3707,76 @@ app.post('/api/desktop/update/apply', async (req: Request, res: Response) => {
         if (!resp.ok) {
           throw new Error(`Download failed (${resp.status})`);
         }
-        const buf = Buffer.from(await resp.arrayBuffer());
-        fs.writeFileSync(archiveFile, buf);
+        const totalBytes = Number(resp.headers.get('content-length') || 0);
+        const chunks: Buffer[] = [];
+        let downloaded = 0;
+        let lastPct = 10;
+        if (resp.body && typeof resp.body.getReader === 'function') {
+          const reader = resp.body.getReader();
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value) {
+              const b = Buffer.from(value);
+              chunks.push(b);
+              downloaded += b.length;
+              const pct = totalBytes > 0
+                ? Math.max(10, Math.min(58, 10 + Math.round((downloaded / totalBytes) * 48)))
+                : Math.min(56, 12 + Math.floor(downloaded / (384 * 1024)));
+              if (pct >= lastPct + 3 || (totalBytes > 0 && downloaded >= totalBytes)) {
+                lastPct = pct;
+                previewUpdateState = {
+                  ...previewUpdateState,
+                  stage: 'downloading',
+                  stageLabel: 'Downloading',
+                  progressPct: pct,
+                  downloadedBytes: downloaded,
+                  totalBytes,
+                  message: totalBytes > 0
+                    ? `Downloading ${targetVersion}… ${pct}% (${(downloaded / 1048576).toFixed(1)} / ${(totalBytes / 1048576).toFixed(1)} MB)`
+                    : `Downloading ${targetVersion}… (${(downloaded / 1048576).toFixed(1)} MB)`,
+                };
+              }
+            }
+          }
+          fs.writeFileSync(archiveFile, Buffer.concat(chunks));
+        } else {
+          const buf = Buffer.from(await resp.arrayBuffer());
+          fs.writeFileSync(archiveFile, buf);
+        }
       } finally {
         clearTimeout(timer);
       }
 
       previewUpdateState = {
         ...previewUpdateState,
-        stage: 'installing',
-        message: `Applying BuildSlateDE ${targetVersion} update package…`,
+        stage: 'extracting',
+        stageLabel: 'Extracting',
+        progressPct: 66,
+        message: `Extracting BuildSlateDE ${targetVersion} update package…`,
       };
-      await new Promise((r) => setTimeout(r, 350));
+      await execFileAsync('tar', ['-xzf', archiveFile, '-C', extractDir], { timeout: 30000 });
+
+      const extractedRuntime = fs.existsSync(path.join(extractDir, 'buildslate-de', 'launcher.py'))
+        ? path.join(extractDir, 'buildslate-de')
+        : null;
+      if (!extractedRuntime) {
+        throw new Error('Downloaded update archive did not contain buildslate-de runtime files.');
+      }
+
+      previewUpdateState = {
+        ...previewUpdateState,
+        stage: 'installing',
+        stageLabel: 'Installing',
+        progressPct: 86,
+        message: `Installing BuildSlateDE ${targetVersion} update package…`,
+      };
+
+      const isStandaloneDeploy = !fs.existsSync(path.join(ROOT, '.git'));
+      if (isStandaloneDeploy && fs.existsSync(LAUNCHER_DIR)) {
+        fs.cpSync(extractedRuntime, LAUNCHER_DIR, { recursive: true, force: true });
+      }
+      await new Promise((r) => setTimeout(r, 300));
 
       addPreviewNotification(
         'System Update',
@@ -3707,6 +3787,10 @@ app.post('/api/desktop/update/apply', async (req: Request, res: Response) => {
         ok: true,
         running: false,
         stage: 'restarting',
+        stageLabel: 'Complete',
+        progressPct: 100,
+        downloadedBytes: previewUpdateState.downloadedBytes,
+        totalBytes: previewUpdateState.totalBytes,
         message: `Updated to ${targetVersion}! Reloading shell session…`,
         error: '',
         latestVersion: targetVersion,
@@ -3718,12 +3802,22 @@ app.post('/api/desktop/update/apply', async (req: Request, res: Response) => {
         ok: false,
         running: false,
         stage: 'error',
+        stageLabel: 'Error',
+        progressPct: 0,
+        downloadedBytes: 0,
+        totalBytes: 0,
         message: `Update failed: ${err?.message || 'Download error'}`,
         error: err?.message || 'Download error',
         latestVersion: targetVersion,
         assetUrl,
         shouldReloadShell: false,
       };
+    } finally {
+      try {
+        fs.rmSync(extractDir, { recursive: true, force: true });
+      } catch {
+        // ignore cleanup errors
+      }
     }
   })();
 
