@@ -63,6 +63,7 @@
       editLock: false,
       developerMode: false,
       settingsStyle: "modern",
+      uiScale: "auto",
       guideSide: "right",
       showDockEdit: false,
       showStorefrontDock: false,
@@ -358,6 +359,15 @@
     const animInt = Number(merged.cardAnimIntensity);
     merged.cardAnimIntensity = Number.isFinite(animInt) ? Math.max(0.5, Math.min(1.6, Math.round(animInt * 100) / 100)) : 1.0;
     merged.cardDetailsHeight = ["compact", "standard", "tall", "cinema"].includes(merged.cardDetailsHeight) ? merged.cardDetailsHeight : "tall";
+    const rawScale = String(merged.uiScale ?? "auto").trim().toLowerCase();
+    if (rawScale === "auto" || rawScale === "") {
+      merged.uiScale = "auto";
+    } else {
+      const parsedScale = Number(rawScale);
+      merged.uiScale = (Number.isFinite(parsedScale) && parsedScale >= 0.5 && parsedScale <= 1.5)
+        ? (Math.round(parsedScale * 100) / 100).toFixed(2)
+        : "auto";
+    }
     merged.selectHoldExitMode = merged.selectHoldExitMode === "all" ? "all" : "apps";
     const mvc = Number(merged.layout && merged.layout.maxVisibleCards);
     merged.layout.maxVisibleCards = [0, 5, 10, 15, 20, 25, 30].includes(mvc) ? mvc : 0;

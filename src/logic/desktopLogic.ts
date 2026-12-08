@@ -95,7 +95,7 @@ export function buildWaylandSessionDesktopEntry(execPath = '/usr/local/bin/build
   const safeExec = execPath.replace(/[\r\n]/g, '').trim() || '/usr/local/bin/buildslate-de-session';
   return [
     '[Desktop Entry]',
-    'Name=BuildSlateDE (v0.7.8 — Wayland)',
+    'Name=BuildSlateDE (v0.7.9 — Wayland)',
     'Comment=Native 10-foot Linux gaming & living-room desktop environment',
     `Exec=${safeExec} --wayland`,
     `TryExec=${safeExec}`,
@@ -110,7 +110,7 @@ export function buildX11SessionDesktopEntry(execPath = '/usr/local/bin/buildslat
   const safeExec = execPath.replace(/[\r\n]/g, '').trim() || '/usr/local/bin/buildslate-de-session';
   return [
     '[Desktop Entry]',
-    'Name=BuildSlateDE (v0.7.8 — X11 Fallback)',
+    'Name=BuildSlateDE (v0.7.9 — X11 Fallback)',
     'Comment=Native 10-foot Linux desktop environment over X11/Openbox',
     `Exec=${safeExec} --x11`,
     `TryExec=${safeExec}`,
@@ -200,7 +200,7 @@ export function pushDesktopNotification(
 ): { list: DesktopNotification[]; shouldPopToast: boolean; created: DesktopNotification } {
   const created: DesktopNotification = {
     id: input.id || `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    app: String(input.app || 'BuildSlateDE (v0.7.8)').slice(0, 48),
+    app: String(input.app || 'BuildSlateDE (v0.7.9)').slice(0, 48),
     title: String(input.title || 'Notification').slice(0, 120),
     body: String(input.body || '').slice(0, 320),
     urgency: input.urgency === 'critical' || input.urgency === 'low' ? input.urgency : 'normal',
@@ -301,11 +301,9 @@ export function computeEffectiveUiScale(
   }
   const w = Math.max(320, Number(viewportWidth) || 1920);
   const h = Math.max(240, Number(viewportHeight) || 1080);
-  if (w >= 1760 && h >= 990) {
-    return 1.0;
-  }
-  const ratio = Math.min(w / 1760, h / 990);
-  const clamped = Math.max(0.5, Math.min(1.0, ratio));
+  const ratio = Math.min(w / 1920, h / 1080);
+  const raw = 0.45 + 0.4 * ratio;
+  const clamped = Math.max(0.55, Math.min(0.95, raw));
   return Math.round(clamped * 100) / 100;
 }
 

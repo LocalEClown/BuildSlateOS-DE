@@ -245,8 +245,8 @@ body.edit-mode [data-hud].hud-selected {
 /* ---------- Native Linux DE Top Bar (Always accessible with live system tray) ---------- */
 #top {
   position: fixed; top: 0; left: 0; right: 0; z-index: 15;
-  display: flex; justify-content: space-between; align-items: center; gap: 20px;
-  padding: 20px var(--margin-left);
+  display: flex; justify-content: space-between; align-items: center; gap: 16px;
+  padding: 16px clamp(24px, 3vw, var(--margin-left));
   opacity: 0.94;
   transform: translate(var(--hud-x, 0px), var(--hud-y, 0px));
   pointer-events: auto;
@@ -3296,11 +3296,11 @@ body.launching-mode #dock {
   z-index: 65;
 }
 .s2-shell {
-  width: min(1160px, 94vw);
-  height: min(760px, 88vh);
+  width: min(1040px, 90vw);
+  height: min(680px, 84vh);
   display: grid;
-  grid-template-columns: 260px 1fr;
-  border-radius: 22px;
+  grid-template-columns: 236px 1fr;
+  border-radius: 20px;
   overflow: hidden;
   background: var(--panel);
   border: 1px solid var(--glass-b);

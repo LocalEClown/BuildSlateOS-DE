@@ -194,8 +194,9 @@
         let moved = false;
 
         const onMove = (ev) => {
-          const dx = Math.round(ev.clientX - startX);
-          const dy = Math.round(ev.clientY - startY);
+          const z = parseFloat(document.documentElement.style.zoom) || 1;
+          const dx = Math.round((ev.clientX - startX) / z);
+          const dy = Math.round((ev.clientY - startY) / z);
           if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
             if (!moved) {
               ctx.history.push(ctx.getUi());

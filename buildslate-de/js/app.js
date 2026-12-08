@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.8 application runtime */
+/* Main BuildSlateDE v0.7.9 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
 
@@ -584,8 +584,28 @@
     }
   }
 
+  function computeUiScaleValue() {
+    const modeStr = String((ui && ui.uiScale) ?? "auto").trim().toLowerCase();
+    if (modeStr !== "auto" && modeStr !== "") {
+      const parsed = Number(modeStr);
+      if (Number.isFinite(parsed) && parsed >= 0.5 && parsed <= 1.5) {
+        return Math.round(parsed * 100) / 100;
+      }
+    }
+    const w = Math.max(320, Number(window.innerWidth) || 1920);
+    const h = Math.max(240, Number(window.innerHeight) || 1080);
+    const ratio = Math.min(w / 1920, h / 1080);
+    const clamped = Math.max(0.55, Math.min(0.95, 0.45 + 0.4 * ratio));
+    return Math.round(clamped * 100) / 100;
+  }
+
+  let activeUiScale = 0.85;
+
   function applyStyles() {
     const root = document.documentElement;
+    activeUiScale = computeUiScaleValue();
+    root.style.setProperty("--ui-scale", String(activeUiScale));
+    root.style.zoom = String(activeUiScale);
     root.dataset.theme = ui.theme || "dark";
     root.style.setProperty("--accent", ui.accentColor || "#6ee7ff");
     root.style.setProperty("--accent2", ui.highlightColor || "#a855f7");
@@ -5722,17 +5742,19 @@
       const t = tiles[targetIdx];
       let offset = 0;
       if (singleMode) {
-        offset = window.innerWidth / 2 - t.offsetWidth / 2 - t.offsetLeft;
+        const vw = shelf.clientWidth || document.documentElement.clientWidth || window.innerWidth;
+        offset = vw / 2 - t.offsetWidth / 2 - t.offsetLeft;
       } else if (ui.layout.scrollAlign === "left") {
         offset = -t.offsetLeft;
       } else {
-        const vw = shelf.clientWidth || window.innerWidth;
+        const vw = shelf.clientWidth || document.documentElement.clientWidth || window.innerWidth;
         const desired = vw * 0.32 - t.offsetWidth / 2;
         offset = Math.min(0, desired - t.offsetLeft);
       }
 
       if (slideDir !== 0) {
-        const shift = slideDir * Math.round(Math.max(360, window.innerWidth * 0.42));
+        const viewW = shelf.clientWidth || document.documentElement.clientWidth || window.innerWidth;
+        const shift = slideDir * Math.round(Math.max(360, viewW * 0.42));
         track.style.transition = "none";
         track.style.opacity = "0";
         track.style.transform = `translateX(${Math.round(offset + shift)}px)`;
@@ -7045,6 +7067,34 @@
     /* --- Display & Appearance --- */
     {
       group: "display",
+      label: "UI Scale",
+      desc: "Adjust overall size of menus, top bar, dock, and cards (Auto shrinks cleanly on compact & scaled displays)",
+      getOptions: () => [
+        { value: "auto", label: `Auto (${Math.round(computeUiScaleValue() * 100)}%)` },
+        { value: "0.65", label: "65% (Tiny)" },
+        { value: "0.70", label: "70% (Small)" },
+        { value: "0.75", label: "75% (Compact)" },
+        { value: "0.80", label: "80%" },
+        { value: "0.85", label: "85% (Balanced)" },
+        { value: "0.90", label: "90%" },
+        { value: "1.00", label: "100% (Large)" },
+        { value: "1.10", label: "110% (TV / XL)" },
+      ],
+      getIndex: () => {
+        const cur = String(ui.uiScale || "auto");
+        const vals = ["auto", "0.65", "0.70", "0.75", "0.80", "0.85", "0.90", "1.00", "1.10"];
+        const k = vals.indexOf(cur);
+        return k >= 0 ? k : 0;
+      },
+      setIndex: (idx) => {
+        const vals = ["auto", "0.65", "0.70", "0.75", "0.80", "0.85", "0.90", "1.00", "1.10"];
+        ui.uiScale = vals[idx] || "auto";
+        applyStyles();
+        positionTracks();
+      },
+    },
+    {
+      group: "display",
       label: "Theme",
       desc: "Color palette and surface contrast across the launcher",
       getOptions: () => THEMES.map((t) => ({ value: t, label: THEME_LABELS[t] || t })),
@@ -7694,12 +7744,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.8"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.8"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.9"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.9"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.8";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.9";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -7714,7 +7764,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.8"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.9"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -8137,7 +8187,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.8");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.9");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -14029,7 +14079,8 @@
       }
       const curEl = $("#virtual-cursor");
       if (curEl) {
-        curEl.style.transform = `translate3d(${Math.round(virtualCursorX)}px, ${Math.round(virtualCursorY)}px, 0)`;
+        const z = activeUiScale || 1;
+        curEl.style.transform = `translate3d(${Math.round(virtualCursorX / z)}px, ${Math.round(virtualCursorY / z)}px, 0)`;
         curEl.classList.toggle("clicking", mouseClickBtnDown);
       }
 
@@ -14971,6 +15022,15 @@
         },
         openPower: openPowerModal,
         openOsk: (el) => openOsk(el),
+        getUiScale: () => ui.uiScale || "auto",
+        getEffectiveUiScale: () => activeUiScale,
+        setUiScale: (val) => {
+          ui.uiScale = val || "auto";
+          applyStyles();
+          positionTracks();
+          scheduleSave();
+          persistUiConfig();
+        },
         playSfx: (k) => window.LauncherAudio.playSfx(k, ui.audio),
         onOverlayChange: () => {
           if (!window.DesktopShell.isOpen()) updateFocusVisuals();
@@ -15001,7 +15061,18 @@
       ensureFullRegistryWarmup();
     }, 300);
     setInterval(tickClock, 15000);
-    window.addEventListener("resize", positionTracks);
+    let resizeScaleTimer = null;
+    window.addEventListener("resize", () => {
+      if ((ui.uiScale || "auto") === "auto") {
+        clearTimeout(resizeScaleTimer);
+        resizeScaleTimer = setTimeout(() => {
+          applyStyles();
+          positionTracks();
+        }, 80);
+      } else {
+        positionTracks();
+      }
+    });
     runSplash();
     setTimeout(() => checkSteamSilentConfigPrompt(false), 3200);
     requestAnimationFrame(pollPad);

@@ -39,7 +39,7 @@ import {
 } from './src/logic/desktopLogic';
 
 const PORT = 3000;
-const APP_VERSION = '0.7.8';
+const APP_VERSION = '0.7.9';
 const ROOT = process.cwd();
 const LAUNCHER_DIR = path.resolve(ROOT, 'buildslate-de');
 const DEMO_ART_DIR = path.resolve(ROOT, 'public', 'demo-art');

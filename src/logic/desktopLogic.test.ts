@@ -53,12 +53,12 @@ test('resolveActiveCompositor prefers labwc in Wayland auto mode and falls back 
 test('Wayland and X11 session desktop entries include valid FreeDesktop fields', () => {
   const wayland = buildWaylandSessionDesktopEntry('/usr/local/bin/buildslate-de-session');
   assert.match(wayland, /^\[Desktop Entry\]/m);
-  assert.match(wayland, /Name=BuildSlateDE \(v0\.7\.8 — Wayland\)/);
+  assert.match(wayland, /Name=BuildSlateDE \(v0\.7\.9 — Wayland\)/);
   assert.match(wayland, /Exec=\/usr\/local\/bin\/buildslate-de-session --wayland/);
   assert.match(wayland, /DesktopNames=BuildSlateDE;wlroots/);
 
   const x11 = buildX11SessionDesktopEntry('/usr/local/bin/buildslate-de-session');
-  assert.match(x11, /Name=BuildSlateDE \(v0\.7\.8 — X11 Fallback\)/);
+  assert.match(x11, /Name=BuildSlateDE \(v0\.7\.9 — X11 Fallback\)/);
   assert.match(x11, /Exec=\/usr\/local\/bin\/buildslate-de-session --x11/);
 });
 
@@ -177,11 +177,11 @@ test('Wayland/X11 failover chain and fast-crash recovery prevent SDDM bounce-bac
 });
 
 test('computeEffectiveUiScale adapts HiDPI/compact viewports and respects manual overrides', () => {
-  assert.equal(computeEffectiveUiScale(1920, 1080, 'auto'), 1.0);
-  assert.equal(computeEffectiveUiScale(2560, 1440, 'auto'), 1.0);
-  assert.equal(computeEffectiveUiScale(1440, 900, 'auto'), 0.82);
-  assert.equal(computeEffectiveUiScale(1280, 720, 'auto'), 0.73);
-  assert.equal(computeEffectiveUiScale(960, 540, 'auto'), 0.55);
+  assert.equal(computeEffectiveUiScale(1920, 1080, 'auto'), 0.85);
+  assert.equal(computeEffectiveUiScale(2560, 1440, 'auto'), 0.95);
+  assert.equal(computeEffectiveUiScale(1440, 900, 'auto'), 0.75);
+  assert.equal(computeEffectiveUiScale(1280, 720, 'auto'), 0.72);
+  assert.equal(computeEffectiveUiScale(960, 540, 'auto'), 0.65);
   assert.equal(computeEffectiveUiScale(1280, 720, 0.85), 0.85);
   assert.equal(computeEffectiveUiScale(1920, 1080, '0.75'), 0.75);
 });
@@ -241,9 +241,9 @@ test('isLauncherShellWindow & shouldMinimizeShellOnAppLaunch prevent black scree
 });
 
 test('compareSemverTags compares dotted version tags numerically', () => {
-  assert.equal(compareSemverTags('v0.7.8', '0.7.8'), 0);
-  assert.equal(compareSemverTags('v0.10.0', 'v0.7.8'), 1);
-  assert.equal(compareSemverTags('v0.6.2', 'v0.7.8'), -1);
+  assert.equal(compareSemverTags('v0.7.9', '0.7.9'), 0);
+  assert.equal(compareSemverTags('v0.10.0', 'v0.7.9'), 1);
+  assert.equal(compareSemverTags('v0.6.2', 'v0.7.9'), -1);
   assert.equal(compareSemverTags('v1.0.0', 'v0.9.9'), 1);
 });
 

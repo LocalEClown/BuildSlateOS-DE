@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# BuildSlateDE v0.7.8 — Native Linux Desktop Environment Installer
+# BuildSlateDE v0.7.9 — Native Linux Desktop Environment Installer
 # Installs BuildSlateDE as a real login-screen Wayland & X11 Desktop Environment
 # (SDDM / GDM / LightDM / Greetd) alongside your existing desktop (KDE/GNOME).
 # Hardened for Fedora SELinux, umask safety, GTK4/WebKit6, and Wayland-only systems.
@@ -162,6 +162,6 @@ fi
 echo ""
 "$SESSION_BIN" --check || true
 echo ""
-echo "BuildSlateDE v0.7.8 is now installed as a Native Linux Desktop Environment!"
+echo "BuildSlateDE v0.7.9 is now installed as a Native Linux Desktop Environment!"
 echo "Log out and choose 'BuildSlateDE (Wayland)' on your SDDM/GDM/LightDM login screen."
 echo "You can switch back to KDE Plasma or GNOME anytime from Power & Session -> Switch Desktop."

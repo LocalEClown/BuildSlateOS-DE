@@ -1,4 +1,4 @@
-/* BuildSlateDE v0.7.8 — Native Linux Desktop Environment Shell Controller
+/* BuildSlateDE v0.7.9 — Native Linux Desktop Environment Shell Controller
  * Control Center mirrors Settings 2's exact 3-pane layout, card UI, and
  * controller/keyboard state machine (nav <-> nav-foot <-> cards <-> editing),
  * plus automatic in-app GitHub update launch + session relogin/restart.
@@ -56,13 +56,16 @@
       openGuide: null,
       openPower: null,
       openOsk: null,
+      getUiScale: null,
+      getEffectiveUiScale: null,
+      setUiScale: null,
       playSfx: () => {},
       onOverlayChange: () => {},
     },
   };
 
   function currentVersion() {
-    const raw = (state.session && state.session.version) || (window.LIBRARY && window.LIBRARY.version) || "0.7.8";
+    const raw = (state.session && state.session.version) || (window.LIBRARY && window.LIBRARY.version) || "0.7.9";
     return String(raw).replace(/^v/i, "");
   }
 
@@ -710,6 +713,39 @@
             const r = await apiPost("/api/desktop/displays", { nightLightEnabled: idx === 1 });
             if (r.ok) {
               state.displays = r.data;
+              renderHub();
+            }
+          },
+        },
+        {
+          label: "Launcher Interface Scale",
+          desc: "Scale all shell menus, cards, top bar, and dock (independent of Linux monitor scaling)",
+          getOptions: () => {
+            const effPct = typeof state.hooks.getEffectiveUiScale === "function"
+              ? Math.round(state.hooks.getEffectiveUiScale() * 100)
+              : 85;
+            return [
+              { value: "auto", label: `Auto (${effPct}%)` },
+              { value: "0.65", label: "65% (Tiny)" },
+              { value: "0.70", label: "70% (Small)" },
+              { value: "0.75", label: "75% (Compact)" },
+              { value: "0.80", label: "80%" },
+              { value: "0.85", label: "85% (Balanced)" },
+              { value: "0.90", label: "90%" },
+              { value: "1.00", label: "100% (Large)" },
+              { value: "1.10", label: "110% (XL)" },
+            ];
+          },
+          getIndex: () => {
+            const cur = typeof state.hooks.getUiScale === "function" ? String(state.hooks.getUiScale() || "auto") : "auto";
+            const vals = ["auto", "0.65", "0.70", "0.75", "0.80", "0.85", "0.90", "1.00", "1.10"];
+            const k = vals.indexOf(cur);
+            return k >= 0 ? k : 0;
+          },
+          setIndex: (idx) => {
+            const vals = ["auto", "0.65", "0.70", "0.75", "0.80", "0.85", "0.90", "1.00", "1.10"];
+            if (typeof state.hooks.setUiScale === "function") {
+              state.hooks.setUiScale(vals[idx] || "auto");
               renderHub();
             }
           },

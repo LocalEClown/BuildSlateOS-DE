@@ -52,6 +52,7 @@
     "editLock": false,
     "developerMode": false,
     "settingsStyle": "modern",
+    "uiScale": "auto",
     "guideSide": "right",
     "showDockEdit": false,
     "showStorefrontDock": false,
