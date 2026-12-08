@@ -91,31 +91,31 @@ export function resolveActiveCompositor(
   return { compositor: null, protocol: 'wayland' };
 }
 
-export function buildWaylandSessionDesktopEntry(execPath = '/usr/local/bin/couch-de-session'): string {
-  const safeExec = execPath.replace(/[\r\n]/g, '').trim() || '/usr/local/bin/couch-de-session';
+export function buildWaylandSessionDesktopEntry(execPath = '/usr/local/bin/buildslate-de-session'): string {
+  const safeExec = execPath.replace(/[\r\n]/g, '').trim() || '/usr/local/bin/buildslate-de-session';
   return [
     '[Desktop Entry]',
-    'Name=Couch DE (Wayland)',
+    'Name=BuildSlateDE (v0.6.2 — Wayland)',
     'Comment=Native 10-foot Linux gaming & living-room desktop environment',
     `Exec=${safeExec} --wayland`,
     `TryExec=${safeExec}`,
     'Type=Application',
-    'DesktopNames=CouchDE;wlroots',
-    'Keywords=couch;gaming;wayland;desktop;',
+    'DesktopNames=BuildSlateDE;wlroots',
+    'Keywords=buildslate;gaming;wayland;desktop;',
     '',
   ].join('\n');
 }
 
-export function buildX11SessionDesktopEntry(execPath = '/usr/local/bin/couch-de-session'): string {
-  const safeExec = execPath.replace(/[\r\n]/g, '').trim() || '/usr/local/bin/couch-de-session';
+export function buildX11SessionDesktopEntry(execPath = '/usr/local/bin/buildslate-de-session'): string {
+  const safeExec = execPath.replace(/[\r\n]/g, '').trim() || '/usr/local/bin/buildslate-de-session';
   return [
     '[Desktop Entry]',
-    'Name=Couch DE (X11 Fallback)',
+    'Name=BuildSlateDE (v0.6.2 — X11 Fallback)',
     'Comment=Native 10-foot Linux desktop environment over X11/Openbox',
     `Exec=${safeExec} --x11`,
     `TryExec=${safeExec}`,
     'Type=Application',
-    'DesktopNames=CouchDE',
+    'DesktopNames=BuildSlateDE',
     '',
   ].join('\n');
 }
@@ -200,7 +200,7 @@ export function pushDesktopNotification(
 ): { list: DesktopNotification[]; shouldPopToast: boolean; created: DesktopNotification } {
   const created: DesktopNotification = {
     id: input.id || `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    app: String(input.app || 'Couch DE').slice(0, 48),
+    app: String(input.app || 'BuildSlateDE (v0.6.2)').slice(0, 48),
     title: String(input.title || 'Notification').slice(0, 120),
     body: String(input.body || '').slice(0, 320),
     urgency: input.urgency === 'critical' || input.urgency === 'low' ? input.urgency : 'normal',

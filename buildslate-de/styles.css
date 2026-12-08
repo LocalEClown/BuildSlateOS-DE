@@ -810,6 +810,20 @@ body.edit-mode #ui { padding-right: 392px; }
 .ed-mini:hover, .ed-btn:hover { border-color: var(--accent); }
 .ed-mini.primary, .ed-btn.primary { background: var(--accent); color: #090c12; border-color: transparent; }
 .ed-mini.danger, .ed-btn.danger { background: rgba(220, 38, 38, 0.22); border-color: rgba(239, 68, 68, 0.5); color: #fca5a5; }
+.ed-mini.keyfocus, .ed-btn.keyfocus,
+.ed-mini.focus, .ed-btn.focus {
+  background: var(--accent) !important;
+  color: #090c12 !important;
+  border-color: transparent !important;
+  box-shadow: 0 0 0 3px var(--accent2), 0 6px 20px rgba(0,0,0,0.4);
+  transform: translateY(-1px);
+}
+.ed-mini.danger.keyfocus, .ed-btn.danger.keyfocus,
+.ed-mini.danger.focus, .ed-btn.danger.focus {
+  background: linear-gradient(135deg, #f87171 0%, #ef4444 100%) !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 0 3px #f87171, 0 6px 20px rgba(239, 68, 68, 0.4);
+}
 .ed-mini:disabled { opacity: 0.4; cursor: default; }
 
 .ed-row-list { display: flex; flex-direction: column; gap: 6px; }

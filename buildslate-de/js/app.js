@@ -9787,11 +9787,14 @@
     if (!targets.length) return;
     if (resetInitial || powerFocusIdx < 0 || powerFocusIdx >= targets.length) {
       powerFocusIdx = powerPendingAction
-        ? Math.max(0, targets.indexOf($("#power-confirm-cancel")))
+        ? Math.max(0, targets.indexOf($("#power-confirm-ok")))
         : getInitialContentFocusIdx(targets);
     }
     targets.forEach((el, idx) => {
-      el.classList.toggle("keyfocus", idx === powerFocusIdx);
+      const isFoc = idx === powerFocusIdx;
+      el.classList.toggle("keyfocus", isFoc);
+      el.classList.toggle("focus", isFoc);
+      if (isFoc && typeof el.focus === "function") el.focus();
     });
   }
 

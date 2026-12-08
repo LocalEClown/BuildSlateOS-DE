@@ -48,15 +48,15 @@ test('resolveActiveCompositor prefers labwc in Wayland auto mode and falls back 
 });
 
 test('Wayland and X11 session desktop entries include valid FreeDesktop fields', () => {
-  const wayland = buildWaylandSessionDesktopEntry('/usr/local/bin/couch-de-session');
+  const wayland = buildWaylandSessionDesktopEntry('/usr/local/bin/buildslate-de-session');
   assert.match(wayland, /^\[Desktop Entry\]/m);
-  assert.match(wayland, /Name=Couch DE \(Wayland\)/);
-  assert.match(wayland, /Exec=\/usr\/local\/bin\/couch-de-session --wayland/);
-  assert.match(wayland, /DesktopNames=CouchDE;wlroots/);
+  assert.match(wayland, /Name=BuildSlateDE \(v0.6.2 — Wayland\)/);
+  assert.match(wayland, /Exec=\/usr\/local\/bin\/buildslate-de-session --wayland/);
+  assert.match(wayland, /DesktopNames=BuildSlateDE;wlroots/);
 
-  const x11 = buildX11SessionDesktopEntry('/usr/local/bin/couch-de-session');
-  assert.match(x11, /Name=Couch DE \(X11 Fallback\)/);
-  assert.match(x11, /Exec=\/usr\/local\/bin\/couch-de-session --x11/);
+  const x11 = buildX11SessionDesktopEntry('/usr/local/bin/buildslate-de-session');
+  assert.match(x11, /Name=BuildSlateDE \(v0.6.2 — X11 Fallback\)/);
+  assert.match(x11, /Exec=\/usr\/local\/bin\/buildslate-de-session --x11/);
 });
 
 test('buildWlrRandrArgs validates output/resolution strictly and rejects injection attempts', () => {
