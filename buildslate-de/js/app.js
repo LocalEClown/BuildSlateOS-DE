@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.0 application runtime */
+/* Main BuildSlateDE v0.7.7 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
 
@@ -7694,18 +7694,19 @@
     },
     {
       group: "library",
-      label: "Download BuildSlateDE Linux Installer (v0.6.2)",
-      desc: "Download buildslate-de-v0.6.2-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher",
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.7"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.7"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.7";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
-        a.download = "buildslate-de-v0.6.2-linux.tar.gz";
+        a.download = `buildslate-de-v${v}-linux.tar.gz`;
         document.body.appendChild(a);
         a.click();
         a.remove();
-        toast("Downloading buildslate-de-v0.6.2-linux.tar.gz…");
+        toast(`Downloading buildslate-de-v${v}-linux.tar.gz…`);
       },
     },
     {
@@ -7713,7 +7714,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.6.2"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.7"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -8135,7 +8136,18 @@
     return ui.settingsStyle !== "classic";
   }
 
+  function syncSettingsVersionBadges() {
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.7");
+    const s2Badge = $("#s2-version-badge");
+    if (s2Badge) s2Badge.textContent = v;
+    const hubBadge = $("#de-hub-version-badge");
+    if (hubBadge) hubBadge.textContent = v;
+    const s1Sub = $("#settings-version-sub");
+    if (s1Sub) s1Sub.textContent = `Customize desktop environment, controls, audio, layout, and libraries · ${v}`;
+  }
+
   function renderActiveSettings() {
+    syncSettingsVersionBadges();
     if (isModernSettings()) renderSettings2();
     else renderSettings();
   }
@@ -14940,6 +14952,7 @@
       toast,
     });
     bindStaticButtons();
+    syncSettingsVersionBadges();
     if (window.DesktopShell) {
       window.DesktopShell.init({
         toast,

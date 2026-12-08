@@ -22,6 +22,7 @@ import {
 import { parseStorefrontOAuthCode } from './src/utils/launcherLogic';
 import {
   applyDesktopWindowAction,
+  compareSemverTags,
   isValidBluetoothMac,
   isValidDisplayOutputName,
   isValidResolutionString,
@@ -37,6 +38,7 @@ import {
 } from './src/logic/desktopLogic';
 
 const PORT = 3000;
+const APP_VERSION = '0.7.7';
 const ROOT = process.cwd();
 const LAUNCHER_DIR = path.resolve(ROOT, 'buildslate-de');
 const DEMO_ART_DIR = path.resolve(ROOT, 'public', 'demo-art');
@@ -562,7 +564,7 @@ async function cacheRemoteAsset(
       const timer = setTimeout(() => ctrl.abort(), timeoutMs);
       try {
         const res = await fetch(remoteUrl, {
-          headers: { 'User-Agent': 'CouchLauncher/0.7.0' },
+          headers: { 'User-Agent': `CouchLauncher/${APP_VERSION}` },
           signal: ctrl.signal,
         });
         if (!res.ok) return rawOrProxyUrl;
@@ -1168,7 +1170,7 @@ function buildPublicLibrary() {
   }
   return {
     live: true,
-    version: '0.7.1',
+    version: APP_VERSION,
     meta: {
       steam_found: true,
       games: games.filter((x) => x.type === 'game').length,
@@ -2769,34 +2771,21 @@ app.post('/api/upload-splash', express.raw({ type: '*/*', limit: '45mb' }), (req
 });
 
 app.get('/api/download-linux-bundle', (_req: Request, res: Response) => {
-  const possibleBundles = [
-    path.join(ROOT, 'buildslate-de-v0.7.1-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.7.0-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.6.3-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.6.2-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.6.1-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.6.0-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.5.8-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.5.7-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.5.6-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.5.5-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.5.4-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.5.3-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.5.0-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.4.9-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.4.8-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.4.7-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.4.6-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.4.5-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.4.4-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.4.3-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.4.2-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.4.1-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.4.0-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.3.7-linux.tar.gz'),
-    path.join(ROOT, 'buildslate-de-v0.7.0-linux.tar.gz'),
-  ];
-  const bundlePath = possibleBundles.find((p) => fs.existsSync(p)) || possibleBundles[0];
+  const candidates = fs.readdirSync(ROOT)
+    .filter((f) => /^buildslate-de-v\d+\.\d+\.\d+-linux\.tar\.gz$/.test(f))
+    .sort((a, b) => {
+      const pa = a.match(/v(\d+)\.(\d+)\.(\d+)/);
+      const pb = b.match(/v(\d+)\.(\d+)\.(\d+)/);
+      if (!pa || !pb) return b.localeCompare(a);
+      for (let i = 1; i <= 3; i++) {
+        const diff = Number(pb[i]) - Number(pa[i]);
+        if (diff !== 0) return diff;
+      }
+      return 0;
+    })
+    .map((f) => path.join(ROOT, f));
+  const preferred = path.join(ROOT, `buildslate-de-v${APP_VERSION}-linux.tar.gz`);
+  const bundlePath = (fs.existsSync(preferred) ? preferred : candidates[0]) || preferred;
   if (!fs.existsSync(bundlePath)) {
     res.status(404).json({ error: 'Linux release archive not found yet' });
     return;
@@ -3597,9 +3586,10 @@ function addPreviewNotification(appName: string, title: string, body: string, ur
 }
 
 app.get('/api/desktop/update/check', async (_req: Request, res: Response) => {
-  let latest = 'v0.7.6';
-  let name = 'BuildSlateDE v0.7.6 (LocalEClown/BuildSlateOS-DE)';
-  let body = 'System Update prominently featured at the top of the Control Center Session panel with instant one-click GitHub release discovery.';
+  const currentTag = `v${APP_VERSION}`;
+  let latest = currentTag;
+  let name = `BuildSlateDE ${currentTag} (LocalEClown/BuildSlateOS-DE)`;
+  let body = 'Unified version syncing across Settings, Control Center, library API, and native Linux launcher.';
   let url = 'https://github.com/LocalEClown/BuildSlateOS-DE';
   try {
     const data = await fetchJson('https://api.github.com/repos/LocalEClown/BuildSlateOS-DE/releases/latest', {}, 2500);
@@ -3610,13 +3600,13 @@ app.get('/api/desktop/update/check', async (_req: Request, res: Response) => {
   } catch (err) {
     // Graceful fallback if repo has no releases yet or GitHub API is unreachable
   }
-  if (!latest || latest < 'v0.7.6') {
-    latest = 'v0.7.6';
-    name = 'BuildSlateDE v0.7.6 (LocalEClown/BuildSlateOS-DE)';
+  if (!latest || compareSemverTags(latest, currentTag) < 0) {
+    latest = currentTag;
+    name = `BuildSlateDE ${currentTag} (LocalEClown/BuildSlateOS-DE)`;
   }
   res.json({
     ok: true,
-    currentVersion: 'v0.7.5',
+    currentVersion: currentTag,
     latestVersion: latest,
     releaseName: name,
     releaseNotes: body,
@@ -3628,7 +3618,7 @@ app.post('/api/desktop/update/apply', async (_req: Request, res: Response) => {
   res.json({
     ok: true,
     message: 'Update package fetched successfully from LocalEClown/BuildSlateOS-DE.',
-    latestVersion: 'v0.7.6',
+    latestVersion: `v${APP_VERSION}`,
     downloadUrl: 'https://github.com/LocalEClown/BuildSlateOS-DE/archive/refs/heads/main.tar.gz',
     instructions: 'curl -L https://github.com/LocalEClown/BuildSlateOS-DE/archive/refs/heads/main.tar.gz | tar -xz && cd BuildSlateOS-DE-* && sudo ./install-de.sh',
   });
@@ -3637,7 +3627,7 @@ app.post('/api/desktop/update/apply', async (_req: Request, res: Response) => {
 app.get('/api/desktop/session', (_req: Request, res: Response) => {
   res.json({
     ok: true,
-    version: '0.7.6',
+    version: APP_VERSION,
     isDesktopSession: previewDesktopState.isDesktopSession,
     sessionType: previewDesktopState.sessionType,
     compositor: previewDesktopState.compositor,
@@ -5005,7 +4995,7 @@ app.post('/api/rescan', async (_req: Request, res: Response) => {
 });
 
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`BuildSlateDE v0.7.1 server listening on http://localhost:${PORT}`);
+  console.log(`BuildSlateDE v${APP_VERSION} server listening on http://localhost:${PORT}`);
   fetchFlathubLiveCatalog('').catch(() => {});
   warmLibraryArtwork()
     .then(() => warmLibraryMusic())

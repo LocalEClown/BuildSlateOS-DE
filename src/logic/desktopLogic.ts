@@ -95,7 +95,7 @@ export function buildWaylandSessionDesktopEntry(execPath = '/usr/local/bin/build
   const safeExec = execPath.replace(/[\r\n]/g, '').trim() || '/usr/local/bin/buildslate-de-session';
   return [
     '[Desktop Entry]',
-    'Name=BuildSlateDE (v0.6.2 — Wayland)',
+    'Name=BuildSlateDE (v0.7.7 — Wayland)',
     'Comment=Native 10-foot Linux gaming & living-room desktop environment',
     `Exec=${safeExec} --wayland`,
     `TryExec=${safeExec}`,
@@ -110,7 +110,7 @@ export function buildX11SessionDesktopEntry(execPath = '/usr/local/bin/buildslat
   const safeExec = execPath.replace(/[\r\n]/g, '').trim() || '/usr/local/bin/buildslate-de-session';
   return [
     '[Desktop Entry]',
-    'Name=BuildSlateDE (v0.6.2 — X11 Fallback)',
+    'Name=BuildSlateDE (v0.7.7 — X11 Fallback)',
     'Comment=Native 10-foot Linux desktop environment over X11/Openbox',
     `Exec=${safeExec} --x11`,
     `TryExec=${safeExec}`,
@@ -200,7 +200,7 @@ export function pushDesktopNotification(
 ): { list: DesktopNotification[]; shouldPopToast: boolean; created: DesktopNotification } {
   const created: DesktopNotification = {
     id: input.id || `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    app: String(input.app || 'BuildSlateDE (v0.6.2)').slice(0, 48),
+    app: String(input.app || 'BuildSlateDE (v0.7.7)').slice(0, 48),
     title: String(input.title || 'Notification').slice(0, 120),
     body: String(input.body || '').slice(0, 320),
     urgency: input.urgency === 'critical' || input.urgency === 'low' ? input.urgency : 'normal',
@@ -440,4 +440,19 @@ export function isLauncherShellWindow(
 export function shouldMinimizeShellOnAppLaunch(isDesktopSession: boolean): boolean {
   return !isDesktopSession;
 }
+
+export function compareSemverTags(a: string, b: string): number {
+  const parse = (s: string) => {
+    const m = String(s || '').trim().replace(/^v/i, '').match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?/);
+    if (!m) return [0, 0, 0];
+    return [Number(m[1] || 0), Number(m[2] || 0), Number(m[3] || 0)];
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1;
+  }
+  return 0;
+}
+
 

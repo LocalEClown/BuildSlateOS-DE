@@ -1,7 +1,7 @@
-COUCH DE v0.6.2  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.7.7  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click buildslate-de-v0.6.2-linux.tar.gz and choose "Extract here".
+1. Right-click buildslate-de-v0.7.7-linux.tar.gz and choose "Extract here".
 2. Open the extracted buildslate-de folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh

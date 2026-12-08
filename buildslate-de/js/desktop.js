@@ -1,4 +1,4 @@
-/* BuildSlateDE v0.7.6 — Native Linux Desktop Environment Shell Controller
+/* BuildSlateDE v0.7.7 — Native Linux Desktop Environment Shell Controller
  * Manages the Top Bar system tray, Desktop Control Center (Session & Install, Displays,
  * Wi-Fi & Network, Bluetooth, Audio Devices, Storage & Drives, Power & Security),
  * Window Overview switcher, Lock Screen overlay, and Desktop Notification Center.
@@ -82,9 +82,9 @@
     } catch {
       return {
         ok: true,
-        currentVersion: "v0.7.5",
-        latestVersion: "v0.7.6",
-        releaseName: "BuildSlateDE v0.7.6 (LocalEClown/BuildSlateOS-DE)",
+        currentVersion: "v0.7.7",
+        latestVersion: "v0.7.7",
+        releaseName: "BuildSlateDE v0.7.7 (LocalEClown/BuildSlateOS-DE)",
         releaseNotes: "Up to date with LocalEClown/BuildSlateOS-DE repository.",
       };
     }
@@ -160,6 +160,8 @@
     if (j && j.ok) {
       state.session = j;
       if (typeof j.unreadNotifications === "number") state.unreadNotifs = j.unreadNotifications;
+      const badge = $("#de-hub-version-badge");
+      if (badge && j.version) badge.textContent = "v" + String(j.version).replace(/^v/i, "");
       renderTray();
     }
     return state.session;
@@ -324,6 +326,9 @@
     const sEl = $("#de-hub-cat-sub");
     if (tEl) tEl.textContent = meta.label;
     if (sEl) sEl.textContent = meta.desc;
+    const badge = $("#de-hub-version-badge");
+    const ver = (state.session && state.session.version) || (window.LIBRARY && window.LIBRARY.version) || "0.7.7";
+    if (badge) badge.textContent = "v" + String(ver).replace(/^v/i, "");
   }
 
   function renderHubBody() {
@@ -340,7 +345,7 @@
 
   function renderSessionPane(body) {
     const s = state.session || {
-      version: "0.7.5",
+      version: "0.7.7",
       isDesktopSession: true,
       sessionType: "wayland",
       compositor: "labwc",
@@ -359,6 +364,7 @@
       ramTotalGb: 16,
       availableSessions: [],
     };
+    const ver = String(s.version || (window.LIBRARY && window.LIBRARY.version) || "0.7.7").replace(/^v/i, "");
     const otherSessions = (s.availableSessions || []).filter((x) => !x.active);
 
     body.innerHTML = `
@@ -391,7 +397,7 @@
         <h4>System Update (LocalEClown/BuildSlateOS-DE)</h4>
         <p class="de-help">Check for updates and pull the latest releases directly from the GitHub repository <code>LocalEClown/BuildSlateOS-DE</code>.</p>
         <div id="de-update-status-box" class="de-kv-sub" style="margin-bottom: 12px; padding: 8px; background: rgba(255,255,255,0.04); border-radius: 6px;">
-          Current Version: <strong>v0.7.4</strong> (Running) — Click below to check for updates (v0.7.5 available).
+          Current Version: <strong>v${escHtml(ver)}</strong> — Click below to check for updates from GitHub.
         </div>
         <div class="de-btn-row">
           <button type="button" id="de-check-update" class="ed-btn primary">Check GitHub Updates</button>
@@ -436,9 +442,9 @@
 
       <div class="de-section">
         <h4>Install as Native Linux Desktop Environment</h4>
-        <p class="de-help">Download the v0.7.5 Linux package, extract it, and run <code>sudo ./install-de.sh</code> (or double-click <strong>Install Desktop Environment</strong>) to register <strong>BuildSlateDE (Wayland)</strong> and <strong>BuildSlateDE (X11 Fallback)</strong> on your SDDM, GDM, or LightDM login screen.</p>
+        <p class="de-help">Download the v${escHtml(ver)} Linux package, extract it, and run <code>sudo ./install-de.sh</code> (or double-click <strong>Install Desktop Environment</strong>) to register <strong>BuildSlateDE (Wayland)</strong> and <strong>BuildSlateDE (X11 Fallback)</strong> on your SDDM, GDM, or LightDM login screen.</p>
         <div class="de-btn-row">
-          <button type="button" id="de-download-pkg" class="ed-btn primary">Download BuildSlateDE v0.7.5 (.tar.gz)</button>
+          <button type="button" id="de-download-pkg" class="ed-btn primary">Download BuildSlateDE v${escHtml(ver)} (.tar.gz)</button>
           <button type="button" id="de-copy-cmd" class="ed-btn">Copy Install Command</button>
           <button type="button" id="de-test-notif" class="ed-btn">Send Test Notification</button>
         </div>
@@ -483,12 +489,14 @@
       const box = $("#de-update-status-box");
       if (box) box.textContent = "Checking LocalEClown/BuildSlateOS-DE releases on GitHub…";
       const res = await apiGet("/api/desktop/update/check");
+      const curVer = res.currentVersion || ("v" + ver);
+      const latVer = res.latestVersion || ("v" + ver);
       if (box) {
-        box.innerHTML = `Latest Release: <strong>${escHtml(res.latestVersion || "v0.7.5")}</strong> (Current: v0.7.4)<br/><small>${escHtml(res.releaseName || "BuildSlateDE v0.7.5")}</small>`;
+        box.innerHTML = `Latest Release: <strong>${escHtml(latVer)}</strong> (Current: ${escHtml(curVer)})<br/><small>${escHtml(res.releaseName || ("BuildSlateDE " + latVer))}</small>`;
       }
       const applyBtn = $("#de-apply-update");
       if (applyBtn) applyBtn.style.display = "inline-flex";
-      state.hooks.toast(`Checked updates: Latest is ${res.latestVersion || "v0.7.5"}`);
+      state.hooks.toast(`Checked updates: Latest is ${latVer}`);
     });
     $("#de-apply-update")?.addEventListener("click", async () => {
       state.hooks.toast("Fetching update tarball from LocalEClown/BuildSlateOS-DE…");
@@ -502,14 +510,14 @@
     $("#de-download-pkg")?.addEventListener("click", () => {
       const a = document.createElement("a");
       a.href = "/api/download-linux-bundle";
-      a.download = "buildslate-de-v0.7.5-linux.tar.gz";
+      a.download = `buildslate-de-v${ver}-linux.tar.gz`;
       document.body.appendChild(a);
       a.click();
       a.remove();
-      state.hooks.toast("Downloading buildslate-de-v0.7.5-linux.tar.gz…");
+      state.hooks.toast(`Downloading buildslate-de-v${ver}-linux.tar.gz…`);
     });
     $("#de-copy-cmd")?.addEventListener("click", async () => {
-      const cmd = "tar -xzf buildslate-de-v0.7.5-linux.tar.gz && cd buildslate-de && sudo ./install-de.sh";
+      const cmd = `tar -xzf buildslate-de-v${ver}-linux.tar.gz && cd buildslate-de && sudo ./install-de.sh`;
       try {
         await navigator.clipboard.writeText(cmd);
         state.hooks.toast("Copied install command to clipboard");

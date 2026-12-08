@@ -43,7 +43,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeou
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.6.2"
+VERSION = "0.7.7"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "custom-launcher")
@@ -7755,6 +7755,61 @@ def _desktop_session_info():
     }
 
 
+def _desktop_parse_semver(tag):
+    m = re.match(r"^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?", str(tag or "").strip())
+    if not m:
+        return (0, 0, 0)
+    return tuple(int(m.group(i) or 0) for i in (1, 2, 3))
+
+
+def _desktop_check_update():
+    cur_tag = "v" + VERSION
+    latest = cur_tag
+    name = "BuildSlateDE %s (LocalEClown/BuildSlateOS-DE)" % cur_tag
+    body = "Unified version syncing across Settings, Control Center, library API, and native Linux launcher."
+    url = "https://github.com/LocalEClown/BuildSlateOS-DE"
+    try:
+        req = urllib.request.Request(
+            "https://api.github.com/repos/LocalEClown/BuildSlateOS-DE/releases/latest",
+            headers={"User-Agent": "BuildSlateDE/" + VERSION, "Accept": "application/vnd.github+json"},
+        )
+        with urllib.request.urlopen(req, timeout=3.5) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            if isinstance(data, dict):
+                if data.get("tag_name"):
+                    latest = str(data["tag_name"])
+                if data.get("name"):
+                    name = str(data["name"])
+                if data.get("body"):
+                    body = str(data["body"])
+                if data.get("html_url"):
+                    url = str(data["html_url"])
+    except Exception:
+        pass
+    if _desktop_parse_semver(latest) < _desktop_parse_semver(cur_tag):
+        latest = cur_tag
+        name = "BuildSlateDE %s (LocalEClown/BuildSlateOS-DE)" % cur_tag
+    return {
+        "ok": True,
+        "currentVersion": cur_tag,
+        "latestVersion": latest,
+        "releaseName": name,
+        "releaseNotes": body,
+        "htmlUrl": url,
+    }
+
+
+def _desktop_apply_update():
+    cur_tag = "v" + VERSION
+    return {
+        "ok": True,
+        "message": "Update package ready from LocalEClown/BuildSlateOS-DE.",
+        "latestVersion": cur_tag,
+        "downloadUrl": "https://github.com/LocalEClown/BuildSlateOS-DE/archive/refs/heads/main.tar.gz",
+        "instructions": "curl -L https://github.com/LocalEClown/BuildSlateOS-DE/archive/refs/heads/main.tar.gz | tar -xz && cd BuildSlateOS-DE-* && sudo ./install-de.sh",
+    }
+
+
 def _desktop_list_displays():
     displays = []
     if shutil.which("wlr-randr"):
@@ -11658,6 +11713,8 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/desktop/session":
             return self._json(200, _desktop_session_info())
+        if path == "/api/desktop/update/check":
+            return self._json(200, _desktop_check_update())
         if path == "/api/desktop/displays":
             return self._json(200, _desktop_list_displays())
         if path == "/api/desktop/network":
@@ -12209,6 +12266,8 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/desktop/displays":
             return self._json(200, _desktop_apply_display(req))
+        if path == "/api/desktop/update/apply":
+            return self._json(200, _desktop_apply_update())
 
         if path == "/api/desktop/network/wifi-toggle":
             if shutil.which("nmcli"):
