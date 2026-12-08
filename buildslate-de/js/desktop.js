@@ -409,6 +409,18 @@
       </div>
 
       <div class="de-section">
+        <h4>System Update (LocalEClown/BuildSlateOS-DE)</h4>
+        <p class="de-help">Check for updates and pull the latest releases directly from the GitHub repository <code>LocalEClown/BuildSlateOS-DE</code>.</p>
+        <div id="de-update-status-box" class="de-kv-sub" style="margin-bottom: 12px; padding: 8px; background: rgba(255,255,255,0.04); border-radius: 6px;">
+          Current Version: <strong>v0.6.2</strong> — Click below to check for updates from GitHub.
+        </div>
+        <div class="de-btn-row">
+          <button type="button" id="de-check-update" class="ed-btn primary">Check GitHub Updates</button>
+          <button type="button" id="de-apply-update" class="ed-btn" style="display:none;">Apply Latest Update</button>
+        </div>
+      </div>
+
+      <div class="de-section">
         <h4>Install as Native Linux Desktop Environment</h4>
         <p class="de-help">Download the v0.6.2 Linux package, extract it, and run <code>sudo ./install-de.sh</code> (or double-click <strong>Install Desktop Environment</strong>) to register <strong>BuildSlateDE (Wayland)</strong> and <strong>BuildSlateDE (X11 Fallback)</strong> on your SDDM, GDM, or LightDM login screen.</p>
         <div class="de-btn-row">
@@ -451,6 +463,32 @@
         await refreshSession();
         renderHubBody();
         state.hooks.toast(next ? "SDDM Auto-Login enabled" : "SDDM Auto-Login disabled");
+      }
+    });
+    $("#de-check-update")?.addEventListener("click", async () => {
+      const box = $("#de-update-status-box");
+      if (box) box.textContent = "Checking LocalEClown/BuildSlateOS-DE releases on GitHub…";
+      try {
+        const res = await apiGet("/api/desktop/update/check");
+        if (res.ok) {
+          if (box) {
+            box.innerHTML = `Latest Release: <strong>${escHtml(res.latestVersion)}</strong> (Current: v0.6.2)<br/><small>${escHtml(res.releaseName || "")}</small>`;
+          }
+          const applyBtn = $("#de-apply-update");
+          if (applyBtn) applyBtn.style.display = "inline-flex";
+          state.hooks.toast(`Checked updates: Latest is ${res.latestVersion}`);
+        }
+      } catch (e) {
+        if (box) box.textContent = "Failed to reach GitHub API for LocalEClown/BuildSlateOS-DE.";
+      }
+    });
+    $("#de-apply-update")?.addEventListener("click", async () => {
+      state.hooks.toast("Fetching update tarball from LocalEClown/BuildSlateOS-DE…");
+      const res = await apiPost("/api/desktop/update/apply", {});
+      if (res.ok) {
+        state.hooks.toast("Update ready! Run command in terminal.");
+        const box = $("#de-update-status-box");
+        if (box) box.innerHTML = `Update ready!<br/><code>${escHtml(res.data.instructions)}</code>`;
       }
     });
     $("#de-download-pkg")?.addEventListener("click", () => {

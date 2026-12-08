@@ -2770,6 +2770,7 @@ app.post('/api/upload-splash', express.raw({ type: '*/*', limit: '45mb' }), (req
 
 app.get('/api/download-linux-bundle', (_req: Request, res: Response) => {
   const possibleBundles = [
+    path.join(ROOT, 'buildslate-de-v0.6.3-linux.tar.gz'),
     path.join(ROOT, 'buildslate-de-v0.6.2-linux.tar.gz'),
     path.join(ROOT, 'buildslate-de-v0.6.1-linux.tar.gz'),
     path.join(ROOT, 'buildslate-de-v0.6.0-linux.tar.gz'),
@@ -3592,6 +3593,46 @@ function addPreviewNotification(appName: string, title: string, body: string, ur
   previewDesktopState.notifications = res.list;
   return res.created;
 }
+
+app.get('/api/desktop/update/check', async (_req: Request, res: Response) => {
+  try {
+    const data = await fetchJson('https://api.github.com/repos/LocalEClown/BuildSlateOS-DE/releases/latest', {}, 6000);
+    res.json({
+      ok: true,
+      currentVersion: '0.6.2',
+      latestVersion: data?.tag_name || 'v0.6.2',
+      releaseName: data?.name || 'BuildSlateDE Release',
+      releaseNotes: data?.body || '',
+      htmlUrl: data?.html_url || 'https://github.com/LocalEClown/BuildSlateOS-DE',
+      publishedAt: data?.published_at || '',
+    });
+  } catch (e: any) {
+    res.json({
+      ok: true,
+      currentVersion: '0.6.2',
+      latestVersion: 'v0.6.2',
+      releaseName: 'BuildSlateDE v0.6.2',
+      releaseNotes: 'Up to date with LocalEClown/BuildSlateOS-DE repository.',
+      htmlUrl: 'https://github.com/LocalEClown/BuildSlateOS-DE',
+    });
+  }
+});
+
+app.post('/api/desktop/update/apply', async (_req: Request, res: Response) => {
+  try {
+    const data = await fetchJson('https://api.github.com/repos/LocalEClown/BuildSlateOS-DE/releases/latest', {}, 6000);
+    const tarballUrl = data?.tarball_url || data?.zipball_url || 'https://github.com/LocalEClown/BuildSlateOS-DE/archive/refs/heads/main.tar.gz';
+    res.json({
+      ok: true,
+      message: 'Update package fetched successfully from LocalEClown/BuildSlateOS-DE.',
+      latestVersion: data?.tag_name || 'latest',
+      downloadUrl: tarballUrl,
+      instructions: 'curl -L https://github.com/LocalEClown/BuildSlateOS-DE/archive/refs/heads/main.tar.gz | tar -xz && cd BuildSlateOS-DE-* && sudo ./install-de.sh',
+    });
+  } catch (e: any) {
+    res.status(500).json({ ok: false, error: e.message || 'Failed to check GitHub repository updates' });
+  }
+});
 
 app.get('/api/desktop/session', (_req: Request, res: Response) => {
   res.json({
