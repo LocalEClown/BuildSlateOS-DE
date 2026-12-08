@@ -13852,8 +13852,10 @@
             backPaddleDown = true;
           }
 
-          const rx = typeof p.axes[2] === "number" ? p.axes[2] : 0;
-          const ry = typeof p.axes[3] === "number" ? p.axes[3] : 0;
+          let rx = typeof p.axes[2] === "number" ? p.axes[2] : 0;
+          let ry = typeof p.axes[3] === "number" ? p.axes[3] : 0;
+          if (Math.abs(rx) < 0.05 && p.axes.length >= 5) rx = typeof p.axes[4] === "number" ? p.axes[4] : 0;
+          if (Math.abs(ry) < 0.05 && p.axes.length >= 6) ry = typeof p.axes[5] === "number" ? p.axes[5] : 0;
           if (Math.hypot(rx, ry) > Math.hypot(rStickX, rStickY)) {
             rStickX = rx;
             rStickY = ry;
