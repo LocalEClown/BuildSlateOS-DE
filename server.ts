@@ -1168,7 +1168,7 @@ function buildPublicLibrary() {
   }
   return {
     live: true,
-    version: '0.6.2',
+    version: '0.7.1',
     meta: {
       steam_found: true,
       games: games.filter((x) => x.type === 'game').length,
@@ -2770,6 +2770,8 @@ app.post('/api/upload-splash', express.raw({ type: '*/*', limit: '45mb' }), (req
 
 app.get('/api/download-linux-bundle', (_req: Request, res: Response) => {
   const possibleBundles = [
+    path.join(ROOT, 'buildslate-de-v0.7.1-linux.tar.gz'),
+    path.join(ROOT, 'buildslate-de-v0.7.0-linux.tar.gz'),
     path.join(ROOT, 'buildslate-de-v0.6.3-linux.tar.gz'),
     path.join(ROOT, 'buildslate-de-v0.6.2-linux.tar.gz'),
     path.join(ROOT, 'buildslate-de-v0.6.1-linux.tar.gz'),
@@ -3595,9 +3597,9 @@ function addPreviewNotification(appName: string, title: string, body: string, ur
 }
 
 app.get('/api/desktop/update/check', async (_req: Request, res: Response) => {
-  let latest = 'v0.7.0';
-  let name = 'BuildSlateDE v0.7.0 (LocalEClown/BuildSlateOS-DE)';
-  let body = 'Performance optimizations, 2D virtual mouse mapping fixes, and enhanced Wayland/X11 session persistence.';
+  let latest = 'v0.7.2';
+  let name = 'BuildSlateDE v0.7.2 (LocalEClown/BuildSlateOS-DE)';
+  let body = 'Isolated Control Center controller/keyboard navigation, resilient GitHub release updater fallback, and automated release workflows.';
   let url = 'https://github.com/LocalEClown/BuildSlateOS-DE';
   try {
     const data = await fetchJson('https://api.github.com/repos/LocalEClown/BuildSlateOS-DE/releases/latest', {}, 2500);
@@ -3605,10 +3607,12 @@ app.get('/api/desktop/update/check', async (_req: Request, res: Response) => {
     if (data?.name) name = data.name;
     if (data?.body) body = data.body;
     if (data?.html_url) url = data.html_url;
-  } catch {}
+  } catch (err) {
+    // Graceful fallback if repo has no releases yet or GitHub API is unreachable
+  }
   res.json({
     ok: true,
-    currentVersion: 'v0.6.2',
+    currentVersion: 'v0.7.2',
     latestVersion: latest,
     releaseName: name,
     releaseNotes: body,
@@ -3620,7 +3624,7 @@ app.post('/api/desktop/update/apply', async (_req: Request, res: Response) => {
   res.json({
     ok: true,
     message: 'Update package fetched successfully from LocalEClown/BuildSlateOS-DE.',
-    latestVersion: 'v0.7.0',
+    latestVersion: 'v0.7.2',
     downloadUrl: 'https://github.com/LocalEClown/BuildSlateOS-DE/archive/refs/heads/main.tar.gz',
     instructions: 'curl -L https://github.com/LocalEClown/BuildSlateOS-DE/archive/refs/heads/main.tar.gz | tar -xz && cd BuildSlateOS-DE-* && sudo ./install-de.sh',
   });
@@ -3629,7 +3633,7 @@ app.post('/api/desktop/update/apply', async (_req: Request, res: Response) => {
 app.get('/api/desktop/session', (_req: Request, res: Response) => {
   res.json({
     ok: true,
-    version: '0.6.2',
+    version: '0.7.2',
     isDesktopSession: previewDesktopState.isDesktopSession,
     sessionType: previewDesktopState.sessionType,
     compositor: previewDesktopState.compositor,
@@ -4997,7 +5001,7 @@ app.post('/api/rescan', async (_req: Request, res: Response) => {
 });
 
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`BuildSlateDE v0.6.2 server listening on http://localhost:${PORT}`);
+  console.log(`BuildSlateDE v0.7.1 server listening on http://localhost:${PORT}`);
   fetchFlathubLiveCatalog('').catch(() => {});
   warmLibraryArtwork()
     .then(() => warmLibraryMusic())

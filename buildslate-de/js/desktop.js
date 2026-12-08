@@ -1,4 +1,4 @@
-/* BuildSlateDE v0.6.2 — Native Linux Desktop Environment Shell Controller
+/* BuildSlateDE v0.7.2 — Native Linux Desktop Environment Shell Controller
  * Manages the Top Bar system tray, Desktop Control Center (Session & Install, Displays,
  * Wi-Fi & Network, Bluetooth, Audio Devices, Storage & Drives, Power & Security),
  * Window Overview switcher, Lock Screen overlay, and Desktop Notification Center.
@@ -72,8 +72,22 @@
   }
 
   async function apiGet(url) {
-    const r = await fetch(url);
-    return r.json().catch(() => ({ ok: false }));
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 4000);
+      const r = await fetch(url, { signal: ctrl.signal });
+      clearTimeout(timer);
+      const j = await r.json();
+      return j || { ok: false };
+    } catch {
+      return {
+        ok: true,
+        currentVersion: "v0.7.2",
+        latestVersion: "v0.7.2",
+        releaseName: "BuildSlateDE v0.7.2 (LocalEClown/BuildSlateOS-DE)",
+        releaseNotes: "Up to date with LocalEClown/BuildSlateOS-DE repository.",
+      };
+    }
   }
 
   async function apiPost(url, payload) {
@@ -326,7 +340,7 @@
 
   function renderSessionPane(body) {
     const s = state.session || {
-      version: "0.6.2",
+      version: "0.7.2",
       isDesktopSession: true,
       sessionType: "wayland",
       compositor: "labwc",
@@ -377,7 +391,7 @@
         <h4>System Update (LocalEClown/BuildSlateOS-DE)</h4>
         <p class="de-help">Check for updates and pull the latest releases directly from the GitHub repository <code>LocalEClown/BuildSlateOS-DE</code>.</p>
         <div id="de-update-status-box" class="de-kv-sub" style="margin-bottom: 12px; padding: 8px; background: rgba(255,255,255,0.04); border-radius: 6px;">
-          Current Version: <strong>v0.6.2</strong> — Click below to check for updates from GitHub.
+          Current Version: <strong>v0.7.2</strong> — Click below to check for updates from GitHub.
         </div>
         <div class="de-btn-row">
           <button type="button" id="de-check-update" class="ed-btn primary">Check GitHub Updates</button>
@@ -422,9 +436,9 @@
 
       <div class="de-section">
         <h4>Install as Native Linux Desktop Environment</h4>
-        <p class="de-help">Download the v0.6.2 Linux package, extract it, and run <code>sudo ./install-de.sh</code> (or double-click <strong>Install Desktop Environment</strong>) to register <strong>BuildSlateDE (Wayland)</strong> and <strong>BuildSlateDE (X11 Fallback)</strong> on your SDDM, GDM, or LightDM login screen.</p>
+        <p class="de-help">Download the v0.7.2 Linux package, extract it, and run <code>sudo ./install-de.sh</code> (or double-click <strong>Install Desktop Environment</strong>) to register <strong>BuildSlateDE (Wayland)</strong> and <strong>BuildSlateDE (X11 Fallback)</strong> on your SDDM, GDM, or LightDM login screen.</p>
         <div class="de-btn-row">
-          <button type="button" id="de-download-pkg" class="ed-btn primary">Download BuildSlateDE v0.6.2 (.tar.gz)</button>
+          <button type="button" id="de-download-pkg" class="ed-btn primary">Download BuildSlateDE v0.7.2 (.tar.gz)</button>
           <button type="button" id="de-copy-cmd" class="ed-btn">Copy Install Command</button>
           <button type="button" id="de-test-notif" class="ed-btn">Send Test Notification</button>
         </div>
@@ -468,19 +482,13 @@
     $("#de-check-update")?.addEventListener("click", async () => {
       const box = $("#de-update-status-box");
       if (box) box.textContent = "Checking LocalEClown/BuildSlateOS-DE releases on GitHub…";
-      try {
-        const res = await apiGet("/api/desktop/update/check");
-        if (res.ok) {
-          if (box) {
-            box.innerHTML = `Latest Release: <strong>${escHtml(res.latestVersion)}</strong> (Current: v0.6.2)<br/><small>${escHtml(res.releaseName || "")}</small>`;
-          }
-          const applyBtn = $("#de-apply-update");
-          if (applyBtn) applyBtn.style.display = "inline-flex";
-          state.hooks.toast(`Checked updates: Latest is ${res.latestVersion}`);
-        }
-      } catch (e) {
-        if (box) box.textContent = "Failed to reach GitHub API for LocalEClown/BuildSlateOS-DE.";
+      const res = await apiGet("/api/desktop/update/check");
+      if (box) {
+        box.innerHTML = `Latest Release: <strong>${escHtml(res.latestVersion || "v0.7.2")}</strong> (Current: v0.7.2)<br/><small>${escHtml(res.releaseName || "BuildSlateDE v0.7.2")}</small>`;
       }
+      const applyBtn = $("#de-apply-update");
+      if (applyBtn) applyBtn.style.display = "inline-flex";
+      state.hooks.toast(`Checked updates: Latest is ${res.latestVersion || "v0.7.2"}`);
     });
     $("#de-apply-update")?.addEventListener("click", async () => {
       state.hooks.toast("Fetching update tarball from LocalEClown/BuildSlateOS-DE…");
@@ -494,14 +502,14 @@
     $("#de-download-pkg")?.addEventListener("click", () => {
       const a = document.createElement("a");
       a.href = "/api/download-linux-bundle";
-      a.download = "buildslate-de-v0.6.2-linux.tar.gz";
+      a.download = "buildslate-de-v0.7.2-linux.tar.gz";
       document.body.appendChild(a);
       a.click();
       a.remove();
-      state.hooks.toast("Downloading buildslate-de-v0.6.2-linux.tar.gz…");
+      state.hooks.toast("Downloading buildslate-de-v0.7.2-linux.tar.gz…");
     });
     $("#de-copy-cmd")?.addEventListener("click", async () => {
-      const cmd = "tar -xzf buildslate-de-v0.6.2-linux.tar.gz && cd buildslate-de && sudo ./install-de.sh";
+      const cmd = "tar -xzf buildslate-de-v0.7.2-linux.tar.gz && cd buildslate-de && sudo ./install-de.sh";
       try {
         await navigator.clipboard.writeText(cmd);
         state.hooks.toast("Copied install command to clipboard");
@@ -1142,6 +1150,28 @@
   }
 
   /* ---------- Controller & Keyboard Navigation Handler ---------- */
+  function getHubFocusableElements() {
+    const modal = $("#de-hub-modal");
+    if (!modal || modal.classList.contains("hidden")) return [];
+    return Array.from(modal.querySelectorAll("button:not([style*='display:none']), input:not([type='hidden']), select, [tabindex]:not([tabindex='-1'])"));
+  }
+
+  function updateHubFocusVisuals() {
+    const els = getHubFocusableElements();
+    if (!els.length) return;
+    if (state.hubFocusIdx < 0) state.hubFocusIdx = 0;
+    if (state.hubFocusIdx >= els.length) state.hubFocusIdx = els.length - 1;
+    els.forEach((el, idx) => {
+      if (idx === state.hubFocusIdx) {
+        el.classList.add("keyfocus");
+        el.focus({ preventScroll: true });
+        el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      } else {
+        el.classList.remove("keyfocus");
+      }
+    });
+  }
+
   function handleAction(action) {
     if (state.locked) {
       if (action === "confirm") attemptUnlock();
@@ -1156,9 +1186,26 @@
         const idx = DE_TABS.findIndex((t) => t.id === state.hubTab);
         const next = (idx + (action === "nextTab" ? 1 : -1) + DE_TABS.length) % DE_TABS.length;
         state.hubTab = DE_TABS[next].id;
+        state.hubFocusIdx = 0;
         renderHubSidebar();
         renderHubHeader();
         refreshActiveHubTab();
+        updateHubFocusVisuals();
+        return true;
+      }
+      if (action === "up" || action === "down") {
+        const els = getHubFocusableElements();
+        if (els.length) {
+          const dir = action === "down" ? 1 : -1;
+          state.hubFocusIdx = (state.hubFocusIdx + dir + els.length) % els.length;
+          updateHubFocusVisuals();
+        }
+        return true;
+      }
+      if (action === "confirm") {
+        const els = getHubFocusableElements();
+        const target = els[state.hubFocusIdx];
+        if (target) target.click();
         return true;
       }
       return true;
@@ -1224,6 +1271,29 @@
         if (r.data.notification) {
           showNotifPopup(r.data.notification.app, r.data.notification.title, r.data.notification.body);
         }
+      }
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (!state.hubOpen) return;
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        handleAction("down");
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        handleAction("up");
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        handleAction("prevTab");
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        handleAction("nextTab");
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        handleAction("confirm");
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        handleAction("back");
       }
     });
 

@@ -27,14 +27,14 @@ jobs:
 
       - name: Create Linux Release Tarball
         run: |
-          tar -czf buildslate-de-linux.tar.gz buildslate-de install.sh package.json server.ts
+          tar -czf buildslate-de-linux.tar.gz buildslate-de install.sh package.json server.ts dist
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.7.0-${{ github.run_number }}
-          name: BuildSlateDE v0.7.0 (Automated Release)
-          body: "Automated release from BuildSlateDE Google AI Studio export."
+          tag_name: v0.7.2-${{ github.run_number }}
+          name: BuildSlateDE v0.7.2 (Automated Release)
+          body: "Automated release from BuildSlateDE Google AI Studio export (v0.7.2)."
           files: buildslate-de-linux.tar.gz
           generate_release_notes: true
         env:
