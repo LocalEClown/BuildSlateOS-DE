@@ -8,21 +8,19 @@ supporting:
   2. GTK 3 + WebKit2 4.1 / 4.0
   3. PyQt6 WebEngine
 
-Hardened against Fedora Wayland & X11 crashes:
-  - Disables WebKit DMA-BUF renderer by default (WEBKIT_DISABLE_DMABUF_RENDERER=1)
-    to prevent EGL/GPU crashes and frozen black screens on NVIDIA/AMD Wayland & X11.
-  - Uses HardwareAccelerationPolicy.ON_DEMAND instead of ALWAYS.
-  - Uses init_check() so failed display initialization returns exit code 42 cleanly
-    instead of SIGABRT, letting launcher.py fall back to Chromium/Firefox immediately.
+v0.6.3 GPU Performance & Crash-Safe Design:
+  - Hardware GPU compositing & DMA-BUF rendering are ENABLED by default
+    (HardwareAccelerationPolicy.ALWAYS) for smooth 60-144 FPS scrolling & animations.
+  - If the WebKit GPU web-process crashes within 6 seconds of launch, exits with
+    code 43 so launcher.py automatically retries with --disable-dmabuf (never
+    forcing software rendering upfront unless a real driver crash occurs).
   - Supports --probe to verify real WebKit/Qt availability before launching.
 """
 import argparse
 import os
 import signal
 import sys
-
-if os.environ.get("COUCH_DE_WEBKIT_DMABUF") != "1":
-    os.environ.setdefault("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
+import time
 
 
 def _probe_webkit_gtk4() -> bool:
@@ -61,7 +59,7 @@ def _probe_qtwebengine() -> bool:
         return False
 
 
-def run_webkit_gtk4(url: str, title: str, fullscreen: bool) -> int:
+def run_webkit_gtk4(url: str, title: str, fullscreen: bool, dmabuf_disabled: bool) -> int:
     try:
         import gi
         gi.require_version("Gtk", "4.0")
@@ -74,6 +72,9 @@ def run_webkit_gtk4(url: str, title: str, fullscreen: bool) -> int:
     if not Gtk.init_check():
         print("[couch-de-shell] GTK4 display init_check() failed", file=sys.stderr)
         return 42
+
+    started_at = time.monotonic()
+    exit_code = [0]
 
     app = Gtk.Application(
         application_id="org.couchde.shell",
@@ -91,7 +92,12 @@ def run_webkit_gtk4(url: str, title: str, fullscreen: bool) -> int:
         settings.set_media_playback_requires_user_gesture(False)
         settings.set_enable_developer_extras(os.environ.get("COUCH_DE_DEVTOOLS") == "1")
         try:
-            settings.set_hardware_acceleration_policy(WebKit.HardwareAccelerationPolicy.ON_DEMAND)
+            policy = (
+                WebKit.HardwareAccelerationPolicy.ON_DEMAND
+                if dmabuf_disabled
+                else WebKit.HardwareAccelerationPolicy.ALWAYS
+            )
+            settings.set_hardware_acceleration_policy(policy)
         except Exception:
             pass
 
@@ -104,7 +110,13 @@ def run_webkit_gtk4(url: str, title: str, fullscreen: bool) -> int:
             pass
 
         def on_crash(wv, reason):
-            print(f"[couch-de-shell] WebKit6 web process terminated ({reason}); reloading...", file=sys.stderr)
+            elapsed = time.monotonic() - started_at
+            print(f"[couch-de-shell] WebKit6 web process terminated ({reason}) after {elapsed:.1f}s", file=sys.stderr)
+            if not dmabuf_disabled and elapsed < 6.0:
+                print("[couch-de-shell] Requesting automatic --disable-dmabuf fallback (rc=43)", file=sys.stderr)
+                exit_code[0] = 43
+                gtk_app.quit()
+                return
             GLib.timeout_add(300, lambda: (wv.load_uri(url), False)[1])
 
         try:
@@ -123,10 +135,11 @@ def run_webkit_gtk4(url: str, title: str, fullscreen: bool) -> int:
     app.connect("activate", on_activate)
     signal.signal(signal.SIGINT, lambda *_: app.quit())
     signal.signal(signal.SIGTERM, lambda *_: app.quit())
-    return int(app.run([]))
+    rc = int(app.run([]))
+    return exit_code[0] if exit_code[0] != 0 else rc
 
 
-def run_webkit_gtk3(url: str, title: str, fullscreen: bool) -> int:
+def run_webkit_gtk3(url: str, title: str, fullscreen: bool, dmabuf_disabled: bool) -> int:
     try:
         import gi
         loaded = False
@@ -149,6 +162,9 @@ def run_webkit_gtk3(url: str, title: str, fullscreen: bool) -> int:
     if not ok:
         print("[couch-de-shell] GTK3 display init_check() failed", file=sys.stderr)
         return 42
+
+    started_at = time.monotonic()
+    exit_code = [0]
 
     win = Gtk.Window(title=title)
     win.set_role("couch-de-shell")
@@ -174,7 +190,12 @@ def run_webkit_gtk3(url: str, title: str, fullscreen: bool) -> int:
     settings.set_media_playback_requires_user_gesture(False)
     settings.set_enable_developer_extras(os.environ.get("COUCH_DE_DEVTOOLS") == "1")
     try:
-        settings.set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.ON_DEMAND)
+        policy = (
+            WebKit2.HardwareAccelerationPolicy.ON_DEMAND
+            if dmabuf_disabled
+            else WebKit2.HardwareAccelerationPolicy.ALWAYS
+        )
+        settings.set_hardware_acceleration_policy(policy)
     except Exception:
         pass
 
@@ -182,7 +203,13 @@ def run_webkit_gtk3(url: str, title: str, fullscreen: bool) -> int:
     webview.set_background_color(rgba)
 
     def on_crash(wv, reason):
-        print(f"[couch-de-shell] WebKit2 web process terminated ({reason}); reloading...", file=sys.stderr)
+        elapsed = time.monotonic() - started_at
+        print(f"[couch-de-shell] WebKit2 web process terminated ({reason}) after {elapsed:.1f}s", file=sys.stderr)
+        if not dmabuf_disabled and elapsed < 6.0:
+            print("[couch-de-shell] Requesting automatic --disable-dmabuf fallback (rc=43)", file=sys.stderr)
+            exit_code[0] = 43
+            Gtk.main_quit()
+            return
         GLib.timeout_add(300, lambda: (wv.load_uri(url), False)[1])
 
     try:
@@ -204,10 +231,12 @@ def run_webkit_gtk3(url: str, title: str, fullscreen: bool) -> int:
         win.maximize()
 
     Gtk.main()
-    return 0
+    return exit_code[0]
 
 
 def run_qtwebengine(url: str, title: str, fullscreen: bool) -> int:
+    os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
+    os.environ.setdefault("QT_SCALE_FACTOR_ROUNDING_POLICY", "PassThrough")
     try:
         from PyQt6.QtCore import Qt, QUrl  # type: ignore
         from PyQt6.QtGui import QColor  # type: ignore
@@ -247,8 +276,15 @@ def main() -> int:
     ap.add_argument("--title", default="Couch DE")
     ap.add_argument("--backend", default="auto", choices=("auto", "webkitgtk", "qtwebengine"))
     ap.add_argument("--windowed", action="store_true")
+    ap.add_argument("--disable-dmabuf", action="store_true", help="Fallback mode disabling WebKit DMA-BUF GPU renderer")
     ap.add_argument("--probe", action="store_true", help="Exit 0 if a supported backend is importable, else 42")
     args = ap.parse_args()
+
+    dmabuf_disabled = bool(args.disable_dmabuf or os.environ.get("COUCH_DE_WEBKIT_NO_DMABUF") == "1")
+    if dmabuf_disabled:
+        os.environ["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"
+    else:
+        os.environ.pop("WEBKIT_DISABLE_DMABUF_RENDERER", None)
 
     if args.probe:
         if args.backend in ("auto", "webkitgtk") and (_probe_webkit_gtk4() or _probe_webkit_gtk3()):
@@ -259,10 +295,10 @@ def main() -> int:
 
     fullscreen = not args.windowed
     if args.backend in ("auto", "webkitgtk"):
-        rc = run_webkit_gtk4(args.url, args.title, fullscreen)
+        rc = run_webkit_gtk4(args.url, args.title, fullscreen, dmabuf_disabled)
         if rc != 42:
             return rc
-        rc = run_webkit_gtk3(args.url, args.title, fullscreen)
+        rc = run_webkit_gtk3(args.url, args.title, fullscreen, dmabuf_disabled)
         if rc != 42:
             return rc
     if args.backend in ("auto", "qtwebengine"):

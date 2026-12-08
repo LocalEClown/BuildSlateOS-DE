@@ -281,8 +281,159 @@ export function shouldFailoverSessionProcess(
   thresholdSeconds = 6,
   sessionMode = true,
 ): boolean {
-  if (exitCode === 42) return true;
+  if (exitCode === 42 || exitCode === 43) return true;
   if (exitCode !== 0 && elapsedSeconds < thresholdSeconds) return true;
   if (sessionMode && elapsedSeconds < 3) return true;
   return false;
 }
+
+export function computeEffectiveUiScale(
+  viewportWidth: number,
+  viewportHeight: number,
+  userScaleMode: 'auto' | number | string = 'auto',
+): number {
+  const modeStr = String(userScaleMode ?? 'auto').trim().toLowerCase();
+  if (modeStr !== 'auto' && modeStr !== '') {
+    const parsed = Number(modeStr);
+    if (Number.isFinite(parsed) && parsed >= 0.5 && parsed <= 1.5) {
+      return Math.round(parsed * 100) / 100;
+    }
+  }
+  const w = Math.max(320, Number(viewportWidth) || 1920);
+  const h = Math.max(240, Number(viewportHeight) || 1080);
+  if (w >= 1760 && h >= 990) {
+    return 1.0;
+  }
+  const ratio = Math.min(w / 1760, h / 990);
+  const clamped = Math.max(0.5, Math.min(1.0, ratio));
+  return Math.round(clamped * 100) / 100;
+}
+
+export function buildShellRendererOrder(
+  preferredShell: ShellBackendChoice,
+  available: ReadonlyArray<string>,
+): Array<'chromium' | 'qtwebengine' | 'webkitgtk' | 'firefox'> {
+  const availSet = new Set(available.map((x) => String(x || '').trim().toLowerCase()));
+  const all: Array<'chromium' | 'qtwebengine' | 'webkitgtk' | 'firefox'> = ['chromium', 'qtwebengine', 'webkitgtk', 'firefox'];
+  const out: Array<'chromium' | 'qtwebengine' | 'webkitgtk' | 'firefox'> = [];
+  if (preferredShell !== 'auto' && availSet.has(preferredShell)) {
+    out.push(preferredShell);
+  }
+  for (const cand of all) {
+    if (availSet.has(cand) && !out.includes(cand)) {
+      out.push(cand);
+    }
+  }
+  return out;
+}
+
+export interface ParsedKscreenDisplay {
+  output: string;
+  name: string;
+  primary: boolean;
+  enabled: boolean;
+  resolution: string;
+  refreshHz: number;
+  scale: number;
+  vrr: boolean;
+  hdr: boolean;
+  modes: string[];
+  rates: number[];
+}
+
+export function parseKscreenDoctorJson(raw: unknown): ParsedKscreenDisplay[] {
+  let obj: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      obj = JSON.parse(raw);
+    } catch {
+      return [];
+    }
+  }
+  const outputs = (obj && typeof obj === 'object' && Array.isArray((obj as { outputs?: unknown[] }).outputs))
+    ? (obj as { outputs: Record<string, unknown>[] }).outputs
+    : [];
+  const displays: ParsedKscreenDisplay[] = [];
+  for (const o of outputs) {
+    if (!o || o.connected === false) continue;
+    const name = String(o.name || '').trim();
+    if (!name) continue;
+    const curModeId = String(o.currentModeId || '');
+    const modesRaw = Array.isArray(o.modes) ? (o.modes as Record<string, unknown>[]) : [];
+    const modes: string[] = [];
+    const rates: number[] = [];
+    let resolution = '1920x1080';
+    let refreshHz = 60;
+    for (const m of modesRaw) {
+      const sz = (m && typeof m.size === 'object' && m.size) ? (m.size as { width?: unknown; height?: unknown }) : null;
+      const w = Number(sz?.width || 0);
+      const h = Number(sz?.height || 0);
+      const hz = Math.max(24, Math.round(Number(m.refreshRate || 60)));
+      if (w >= 640 && h >= 480) {
+        const resStr = `${w}x${h}`;
+        if (!modes.includes(resStr)) modes.push(resStr);
+        if (!rates.includes(hz)) rates.push(hz);
+        if (String(m.id || '') === curModeId) {
+          resolution = resStr;
+          refreshHz = hz;
+        }
+      }
+    }
+    const scaleRaw = Number(o.scale || 1.0);
+    const scale = Number.isFinite(scaleRaw) && scaleRaw >= 0.5 && scaleRaw <= 3.0 ? Math.round(scaleRaw * 100) / 100 : 1.0;
+    const vrrPolicy = Number(o.vrrPolicy ?? 0);
+    displays.push({
+      output: name,
+      name,
+      primary: Number(o.priority || 0) === 1 || displays.length === 0,
+      enabled: o.enabled !== false,
+      resolution,
+      refreshHz,
+      scale,
+      vrr: vrrPolicy === 1 || vrrPolicy === 2,
+      hdr: Boolean(o.hdr),
+      modes: modes.length ? modes : [resolution],
+      rates: rates.length ? rates.sort((a, b) => a - b) : [refreshHz],
+    });
+  }
+  return displays;
+}
+
+export function buildKscreenDoctorArgs(cfg: Pick<DisplayModeConfig, 'output' | 'resolution' | 'refreshHz' | 'scale' | 'vrr' | 'hdr'>): string[] | null {
+  const output = String(cfg.output || '').trim();
+  const resolution = String(cfg.resolution || '').trim();
+  if (!isValidDisplayOutputName(output) || !isValidResolutionString(resolution)) {
+    return null;
+  }
+  const hz = Math.max(24, Math.min(360, Math.round(Number(cfg.refreshHz) || 60)));
+  const scale = Math.max(0.5, Math.min(3.0, Number(cfg.scale) || 1.0));
+  const scaleStr = scale.toFixed(2).replace(/\.00$/, '');
+  return [
+    `output.${output}.mode.${resolution}@${hz}`,
+    `output.${output}.scale.${scaleStr}`,
+    `output.${output}.vrrpolicy.${cfg.vrr ? 'automatic' : 'never'}`,
+    `output.${output}.hdr.${cfg.hdr ? 'enable' : 'disable'}`,
+  ];
+}
+
+export function isLauncherShellWindow(
+  caption: string,
+  resClass = '',
+  resName = '',
+  pid = 0,
+  launcherPids: ReadonlyArray<number> = [],
+): boolean {
+  if (pid > 0 && launcherPids.includes(pid)) return true;
+  const blob = `${caption} ${resClass} ${resName}`.toLowerCase();
+  return (
+    blob.includes('couch de')
+    || blob.includes('couch launcher')
+    || blob.includes('couch-de-shell')
+    || blob.includes('org.couchde.shell')
+  );
+}
+
+export function shouldMinimizeShellOnAppLaunch(isDesktopSession: boolean): boolean {
+  return !isDesktopSession;
+}
+

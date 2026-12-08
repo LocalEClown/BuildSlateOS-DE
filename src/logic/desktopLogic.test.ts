@@ -3,9 +3,13 @@ import assert from 'node:assert/strict';
 import {
   applyDesktopWindowAction,
   buildCompositorFailoverChain,
+  buildKscreenDoctorArgs,
+  buildShellRendererOrder,
   buildWaylandSessionDesktopEntry,
   buildWlrRandrArgs,
   buildX11SessionDesktopEntry,
+  computeEffectiveUiScale,
+  isLauncherShellWindow,
   isValidBluetoothMac,
   isValidDisplayOutputName,
   isValidResolutionString,
@@ -13,11 +17,13 @@ import {
   normalizeDesktopPowerAction,
   normalizePowerProfile,
   normalizeShellBackendChoice,
+  parseKscreenDoctorJson,
   powerActionRequiresConfirmation,
   pushDesktopNotification,
   resolveActiveCompositor,
   sanitizeWifiSsid,
   shouldFailoverSessionProcess,
+  shouldMinimizeShellOnAppLaunch,
   verifyLockPin,
   type DesktopWindowItem,
 } from './desktopLogic';
@@ -160,8 +166,74 @@ test('Wayland/X11 failover chain and fast-crash recovery prevent SDDM bounce-bac
   assert.deepEqual(buildCompositorFailoverChain('auto', [], 'x11'), ['direct-x11']);
 
   assert.equal(shouldFailoverSessionProcess(42, 0.2), true);
+  assert.equal(shouldFailoverSessionProcess(43, 1.0), true);
   assert.equal(shouldFailoverSessionProcess(139, 1.5), true);
   assert.equal(shouldFailoverSessionProcess(0, 0.2, 6, true), true);
   assert.equal(shouldFailoverSessionProcess(0, 12.0, 6, true), false);
   assert.equal(shouldFailoverSessionProcess(1, 30.0, 6, true), false);
 });
+
+test('computeEffectiveUiScale adapts HiDPI/compact viewports and respects manual overrides', () => {
+  assert.equal(computeEffectiveUiScale(1920, 1080, 'auto'), 1.0);
+  assert.equal(computeEffectiveUiScale(2560, 1440, 'auto'), 1.0);
+  assert.equal(computeEffectiveUiScale(1440, 900, 'auto'), 0.82);
+  assert.equal(computeEffectiveUiScale(1280, 720, 'auto'), 0.73);
+  assert.equal(computeEffectiveUiScale(960, 540, 'auto'), 0.55);
+  assert.equal(computeEffectiveUiScale(1280, 720, 0.85), 0.85);
+  assert.equal(computeEffectiveUiScale(1920, 1080, '0.75'), 0.75);
+});
+
+test('buildShellRendererOrder prefers GPU-accelerated Chromium first in auto mode', () => {
+  assert.deepEqual(
+    buildShellRendererOrder('auto', ['firefox', 'webkitgtk', 'chromium']),
+    ['chromium', 'webkitgtk', 'firefox'],
+  );
+  assert.deepEqual(
+    buildShellRendererOrder('webkitgtk', ['chromium', 'webkitgtk', 'firefox']),
+    ['webkitgtk', 'chromium', 'firefox'],
+  );
+});
+
+test('parseKscreenDoctorJson & buildKscreenDoctorArgs handle Fedora KDE kwin_wayland displays', () => {
+  const sample = JSON.stringify({
+    outputs: [
+      {
+        name: 'DP-1',
+        connected: true,
+        enabled: true,
+        priority: 1,
+        scale: 1.5,
+        vrrPolicy: 2,
+        hdr: true,
+        currentModeId: '2',
+        modes: [
+          { id: '1', size: { width: 1920, height: 1080 }, refreshRate: 60 },
+          { id: '2', size: { width: 2560, height: 1440 }, refreshRate: 144 },
+        ],
+      },
+    ],
+  });
+  const parsed = parseKscreenDoctorJson(sample);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].output, 'DP-1');
+  assert.equal(parsed[0].resolution, '2560x1440');
+  assert.equal(parsed[0].refreshHz, 144);
+  assert.equal(parsed[0].scale, 1.5);
+  assert.equal(parsed[0].vrr, true);
+  assert.equal(parsed[0].hdr, true);
+
+  assert.deepEqual(
+    buildKscreenDoctorArgs({ output: 'DP-1', resolution: '2560x1440', refreshHz: 144, scale: 1.25, vrr: true, hdr: false }),
+    ['output.DP-1.mode.2560x1440@144', 'output.DP-1.scale.1.25', 'output.DP-1.vrrpolicy.automatic', 'output.DP-1.hdr.disable'],
+  );
+});
+
+test('isLauncherShellWindow & shouldMinimizeShellOnAppLaunch prevent black screen on Hold Select', () => {
+  assert.equal(isLauncherShellWindow('Couch DE — Native Linux Desktop Environment'), true);
+  assert.equal(isLauncherShellWindow('Untitled', 'couch-de-shell', 'couch-de-shell'), true);
+  assert.equal(isLauncherShellWindow('Firefox', 'firefox', 'firefox', 4200, [4200]), true);
+  assert.equal(isLauncherShellWindow('Firefox', 'firefox', 'firefox', 5000, [4200]), false);
+  assert.equal(shouldMinimizeShellOnAppLaunch(true), false);
+  assert.equal(shouldMinimizeShellOnAppLaunch(false), true);
+});
+

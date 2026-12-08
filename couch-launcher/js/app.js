@@ -2909,25 +2909,40 @@
   let confirmActionState = null;
 
   function updateConfirmActionFocusRing() {
+    const modal = $("#confirm-action-modal");
     const checkRow = $("#confirm-action-check-row");
     const cancelBtn = $("#confirm-action-cancel");
     const altBtn = $("#confirm-action-alt");
     const okBtn = $("#confirm-action-ok");
-    if (!confirmActionState) return;
+    if (!confirmActionState || !modal || modal.classList.contains("hidden")) return;
     const hasCheck = Boolean(confirmActionState.hasCheckbox);
     const hasAlt = Boolean(confirmActionState.hasAlt);
     const checkOn = hasCheck && confirmActionState.focusIdx === 0;
     const cancelIdx = hasCheck ? 1 : 0;
     const altIdx = hasAlt ? (cancelIdx + 1) : -1;
     const okIdx = hasAlt ? (altIdx + 1) : (cancelIdx + 1);
-    checkRow?.classList.toggle("keyfocus", checkOn);
-    checkRow?.classList.toggle("focus", checkOn);
-    cancelBtn?.classList.toggle("keyfocus", confirmActionState.focusIdx === cancelIdx);
-    cancelBtn?.classList.toggle("focus", confirmActionState.focusIdx === cancelIdx);
-    altBtn?.classList.toggle("keyfocus", hasAlt && confirmActionState.focusIdx === altIdx);
-    altBtn?.classList.toggle("focus", hasAlt && confirmActionState.focusIdx === altIdx);
-    okBtn?.classList.toggle("keyfocus", confirmActionState.focusIdx === okIdx);
-    okBtn?.classList.toggle("focus", confirmActionState.focusIdx === okIdx);
+
+    [checkRow, cancelBtn, altBtn, okBtn].forEach((el) => {
+      if (el) {
+        el.classList.remove("keyfocus", "focus");
+      }
+    });
+
+    if (checkRow && checkOn) {
+      checkRow.classList.add("keyfocus", "focus");
+    }
+    if (cancelBtn && confirmActionState.focusIdx === cancelIdx) {
+      cancelBtn.classList.add("keyfocus", "focus");
+      cancelBtn.focus();
+    }
+    if (altBtn && hasAlt && confirmActionState.focusIdx === altIdx) {
+      altBtn.classList.add("keyfocus", "focus");
+      altBtn.focus();
+    }
+    if (okBtn && confirmActionState.focusIdx === okIdx) {
+      okBtn.classList.add("keyfocus", "focus");
+      okBtn.focus();
+    }
   }
 
   function closeConfirmActionModal(choice = false) {
