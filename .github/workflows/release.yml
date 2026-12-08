@@ -1,0 +1,40 @@
+name: Build and Release BuildSlateDE
+
+on:
+  push:
+    branches:
+      - main
+      - master
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies & Build
+        run: |
+          npm install
+          npm run build
+
+      - name: Create Linux Release Tarball
+        run: |
+          tar -czf buildslate-de-linux.tar.gz buildslate-de install.sh package.json server.ts
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v1
+        with:
+          tag_name: v0.7.0-${{ github.run_number }}
+          name: BuildSlateDE v0.7.0 (Automated Release)
+          body: "Automated release from BuildSlateDE Google AI Studio export."
+          files: buildslate-de-linux.tar.gz
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
