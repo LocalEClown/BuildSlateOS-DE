@@ -373,6 +373,18 @@
         </div>
       </div>
 
+      <div class="de-section" style="border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); background: rgba(110, 231, 255, 0.04);">
+        <h4>System Update (LocalEClown/BuildSlateOS-DE)</h4>
+        <p class="de-help">Check for updates and pull the latest releases directly from the GitHub repository <code>LocalEClown/BuildSlateOS-DE</code>.</p>
+        <div id="de-update-status-box" class="de-kv-sub" style="margin-bottom: 12px; padding: 8px; background: rgba(255,255,255,0.04); border-radius: 6px;">
+          Current Version: <strong>v0.6.2</strong> — Click below to check for updates from GitHub.
+        </div>
+        <div class="de-btn-row">
+          <button type="button" id="de-check-update" class="ed-btn primary">Check GitHub Updates</button>
+          <button type="button" id="de-apply-update" class="ed-btn" style="display:none;">Apply Latest Update</button>
+        </div>
+      </div>
+
       <div class="de-section">
         <h4>Compositor &amp; Native Shell Host</h4>
         <div class="de-row">
@@ -405,18 +417,6 @@
             <small>Skip display manager login prompt on boot and launch BuildSlateDE automatically</small>
           </div>
           <button type="button" id="de-autologin-toggle" class="ed-mini ${s.autologinEnabled ? "primary" : ""}">${s.autologinEnabled ? "Enabled" : "Disabled"}</button>
-        </div>
-      </div>
-
-      <div class="de-section">
-        <h4>System Update (LocalEClown/BuildSlateOS-DE)</h4>
-        <p class="de-help">Check for updates and pull the latest releases directly from the GitHub repository <code>LocalEClown/BuildSlateOS-DE</code>.</p>
-        <div id="de-update-status-box" class="de-kv-sub" style="margin-bottom: 12px; padding: 8px; background: rgba(255,255,255,0.04); border-radius: 6px;">
-          Current Version: <strong>v0.6.2</strong> — Click below to check for updates from GitHub.
-        </div>
-        <div class="de-btn-row">
-          <button type="button" id="de-check-update" class="ed-btn primary">Check GitHub Updates</button>
-          <button type="button" id="de-apply-update" class="ed-btn" style="display:none;">Apply Latest Update</button>
         </div>
       </div>
 
