@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# BuildSlateDE v0.7.7 — Inner Desktop Session Runner
+# BuildSlateDE v0.7.8 — Inner Desktop Session Runner
 # Executed INSIDE the running Wayland or X11 compositor once WAYLAND_DISPLAY / DISPLAY is live.
 
 CONFIG_ROOT="${XDG_CONFIG_HOME:-$HOME/.config}/buildslate-de"

@@ -19,12 +19,14 @@ import {
   normalizePowerProfile,
   normalizeShellBackendChoice,
   parseKscreenDoctorJson,
+  pickUpdateReleaseAsset,
   powerActionRequiresConfirmation,
   pushDesktopNotification,
   resolveActiveCompositor,
   sanitizeWifiSsid,
   shouldFailoverSessionProcess,
   shouldMinimizeShellOnAppLaunch,
+  stepControlCenterNav,
   verifyLockPin,
   type DesktopWindowItem,
 } from './desktopLogic';
@@ -51,12 +53,12 @@ test('resolveActiveCompositor prefers labwc in Wayland auto mode and falls back 
 test('Wayland and X11 session desktop entries include valid FreeDesktop fields', () => {
   const wayland = buildWaylandSessionDesktopEntry('/usr/local/bin/buildslate-de-session');
   assert.match(wayland, /^\[Desktop Entry\]/m);
-  assert.match(wayland, /Name=BuildSlateDE \(v0\.7\.7 — Wayland\)/);
+  assert.match(wayland, /Name=BuildSlateDE \(v0\.7\.8 — Wayland\)/);
   assert.match(wayland, /Exec=\/usr\/local\/bin\/buildslate-de-session --wayland/);
   assert.match(wayland, /DesktopNames=BuildSlateDE;wlroots/);
 
   const x11 = buildX11SessionDesktopEntry('/usr/local/bin/buildslate-de-session');
-  assert.match(x11, /Name=BuildSlateDE \(v0\.7\.7 — X11 Fallback\)/);
+  assert.match(x11, /Name=BuildSlateDE \(v0\.7\.8 — X11 Fallback\)/);
   assert.match(x11, /Exec=\/usr\/local\/bin\/buildslate-de-session --x11/);
 });
 
@@ -239,10 +241,61 @@ test('isLauncherShellWindow & shouldMinimizeShellOnAppLaunch prevent black scree
 });
 
 test('compareSemverTags compares dotted version tags numerically', () => {
-  assert.equal(compareSemverTags('v0.7.7', '0.7.7'), 0);
-  assert.equal(compareSemverTags('v0.10.0', 'v0.7.7'), 1);
-  assert.equal(compareSemverTags('v0.6.2', 'v0.7.7'), -1);
+  assert.equal(compareSemverTags('v0.7.8', '0.7.8'), 0);
+  assert.equal(compareSemverTags('v0.10.0', 'v0.7.8'), 1);
+  assert.equal(compareSemverTags('v0.6.2', 'v0.7.8'), -1);
   assert.equal(compareSemverTags('v1.0.0', 'v0.9.9'), 1);
 });
+
+test('stepControlCenterNav mirrors Settings 2 three-pane navigation and edit mode transitions', () => {
+  let st = { pane: 'nav' as const, catIdx: 0, cardIdx: 0, footIdx: 0, multiIdx: 0, editing: false };
+  // Down moves through categories, then into nav-foot
+  let res = stepControlCenterNav(st, 'down', { catCount: 2, cardCount: 3 });
+  assert.equal(res.state.pane, 'nav');
+  assert.equal(res.state.catIdx, 1);
+  res = stepControlCenterNav(res.state, 'down', { catCount: 2, cardCount: 3 });
+  assert.equal(res.state.pane, 'nav-foot');
+  assert.equal(res.state.footIdx, 0);
+  res = stepControlCenterNav(res.state, 'confirm', { catCount: 2, cardCount: 3 });
+  assert.equal(res.effect, 'foot_refresh');
+
+  // Right from nav enters cards; Left from cards returns to nav
+  res = stepControlCenterNav(st, 'right', { catCount: 7, cardCount: 4, cardKind: 'options' });
+  assert.equal(res.state.pane, 'cards');
+  assert.equal(res.state.editing, false);
+  const backNav = stepControlCenterNav(res.state, 'left', { catCount: 7, cardCount: 4, cardKind: 'options' });
+  assert.equal(backNav.state.pane, 'nav');
+
+  // Confirm on options card enters editing mode; Left/Right steps option instead of switching tabs; Back exits editing
+  res = stepControlCenterNav(res.state, 'confirm', { catCount: 7, cardCount: 4, cardKind: 'options' });
+  assert.equal(res.state.editing, true);
+  res = stepControlCenterNav(res.state, 'right', { catCount: 7, cardCount: 4, cardKind: 'options' });
+  assert.equal(res.effect, 'step_option');
+  assert.equal(res.delta, 1);
+  assert.equal(res.state.pane, 'cards');
+  res = stepControlCenterNav(res.state, 'back', { catCount: 7, cardCount: 4, cardKind: 'options' });
+  assert.equal(res.state.editing, false);
+  assert.equal(res.effect, 'none');
+
+  // Confirm on action card runs action directly
+  res = stepControlCenterNav(res.state, 'confirm', { catCount: 7, cardCount: 4, cardKind: 'action' });
+  assert.equal(res.effect, 'run_action');
+});
+
+test('pickUpdateReleaseAsset selects Linux tar.gz release asset or falls back cleanly', () => {
+  const fb = 'https://github.com/LocalEClown/BuildSlateOS-DE/archive/refs/heads/main.tar.gz';
+  assert.equal(
+    pickUpdateReleaseAsset(
+      [
+        { name: 'notes.txt', browser_download_url: 'https://example.com/notes.txt' },
+        { name: 'buildslate-de-linux.tar.gz', browser_download_url: 'https://example.com/buildslate-de-linux.tar.gz' },
+      ],
+      fb,
+    ),
+    'https://example.com/buildslate-de-linux.tar.gz',
+  );
+  assert.equal(pickUpdateReleaseAsset([], fb), fb);
+});
+
 
 

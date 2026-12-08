@@ -30,6 +30,7 @@ import {
   normalizeDesktopPowerAction,
   normalizePowerProfile,
   normalizeShellBackendChoice,
+  pickUpdateReleaseAsset,
   powerActionRequiresConfirmation,
   pushDesktopNotification,
   sanitizeWifiSsid,
@@ -38,7 +39,7 @@ import {
 } from './src/logic/desktopLogic';
 
 const PORT = 3000;
-const APP_VERSION = '0.7.7';
+const APP_VERSION = '0.7.8';
 const ROOT = process.cwd();
 const LAUNCHER_DIR = path.resolve(ROOT, 'buildslate-de');
 const DEMO_ART_DIR = path.resolve(ROOT, 'public', 'demo-art');
@@ -3585,43 +3586,148 @@ function addPreviewNotification(appName: string, title: string, body: string, ur
   return res.created;
 }
 
-app.get('/api/desktop/update/check', async (_req: Request, res: Response) => {
+let previewUpdateState: {
+  ok: boolean;
+  running: boolean;
+  stage: 'idle' | 'downloading' | 'installing' | 'restarting' | 'error';
+  message: string;
+  error: string;
+  latestVersion: string;
+  assetUrl: string;
+  shouldReloadShell: boolean;
+} = {
+  ok: true,
+  running: false,
+  stage: 'idle',
+  message: '',
+  error: '',
+  latestVersion: `v${APP_VERSION}`,
+  assetUrl: '',
+  shouldReloadShell: false,
+};
+
+async function checkLatestReleaseInfo() {
   const currentTag = `v${APP_VERSION}`;
+  const fallbackAsset = 'https://github.com/LocalEClown/BuildSlateOS-DE/archive/refs/heads/main.tar.gz';
   let latest = currentTag;
   let name = `BuildSlateDE ${currentTag} (LocalEClown/BuildSlateOS-DE)`;
   let body = 'Unified version syncing across Settings, Control Center, library API, and native Linux launcher.';
   let url = 'https://github.com/LocalEClown/BuildSlateOS-DE';
+  let assetUrl = fallbackAsset;
   try {
     const data = await fetchJson('https://api.github.com/repos/LocalEClown/BuildSlateOS-DE/releases/latest', {}, 2500);
     if (data?.tag_name) latest = data.tag_name;
     if (data?.name) name = data.name;
     if (data?.body) body = data.body;
     if (data?.html_url) url = data.html_url;
-  } catch (err) {
-    // Graceful fallback if repo has no releases yet or GitHub API is unreachable
+    assetUrl = pickUpdateReleaseAsset(data?.assets, fallbackAsset);
+  } catch {
+    // Graceful fallback if GitHub API is unreachable
   }
   if (!latest || compareSemverTags(latest, currentTag) < 0) {
     latest = currentTag;
     name = `BuildSlateDE ${currentTag} (LocalEClown/BuildSlateOS-DE)`;
   }
-  res.json({
+  return {
     ok: true,
     currentVersion: currentTag,
     latestVersion: latest,
+    updateAvailable: compareSemverTags(latest, currentTag) > 0,
     releaseName: name,
     releaseNotes: body,
     htmlUrl: url,
-  });
+    assetUrl,
+  };
+}
+
+app.get('/api/desktop/update/check', async (_req: Request, res: Response) => {
+  res.json(await checkLatestReleaseInfo());
 });
 
-app.post('/api/desktop/update/apply', async (_req: Request, res: Response) => {
-  res.json({
+app.get('/api/desktop/update/status', (_req: Request, res: Response) => {
+  res.json(previewUpdateState);
+});
+
+app.post('/api/desktop/update/apply', async (req: Request, res: Response) => {
+  if (previewUpdateState.running) {
+    return res.json(previewUpdateState);
+  }
+  const latestInfo = await checkLatestReleaseInfo();
+  const reqUrl = String(req.body?.assetUrl || '').trim();
+  const assetUrl = reqUrl.startsWith('https://github.com/') || reqUrl.startsWith('https://objects.githubusercontent.com/')
+    ? reqUrl
+    : latestInfo.assetUrl;
+  const targetVersion = String(req.body?.latestVersion || latestInfo.latestVersion || `v${APP_VERSION}`);
+
+  previewUpdateState = {
     ok: true,
-    message: 'Update package fetched successfully from LocalEClown/BuildSlateOS-DE.',
-    latestVersion: `v${APP_VERSION}`,
-    downloadUrl: 'https://github.com/LocalEClown/BuildSlateOS-DE/archive/refs/heads/main.tar.gz',
-    instructions: 'curl -L https://github.com/LocalEClown/BuildSlateOS-DE/archive/refs/heads/main.tar.gz | tar -xz && cd BuildSlateOS-DE-* && sudo ./install-de.sh',
-  });
+    running: true,
+    stage: 'downloading',
+    message: `Downloading BuildSlateDE ${targetVersion} from LocalEClown/BuildSlateOS-DE…`,
+    error: '',
+    latestVersion: targetVersion,
+    assetUrl,
+    shouldReloadShell: false,
+  };
+
+  (async () => {
+    try {
+      const stageDir = path.join(DATA_DIR, 'update-staging');
+      fs.mkdirSync(stageDir, { recursive: true });
+      const archiveFile = path.join(stageDir, `buildslate-de-${targetVersion.replace(/[^A-Za-z0-9._-]/g, '_')}.tar.gz`);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
+      try {
+        const resp = await fetch(assetUrl, {
+          headers: { 'User-Agent': `BuildSlateDE/${APP_VERSION}` },
+          signal: controller.signal,
+        });
+        if (!resp.ok) {
+          throw new Error(`Download failed (${resp.status})`);
+        }
+        const buf = Buffer.from(await resp.arrayBuffer());
+        fs.writeFileSync(archiveFile, buf);
+      } finally {
+        clearTimeout(timer);
+      }
+
+      previewUpdateState = {
+        ...previewUpdateState,
+        stage: 'installing',
+        message: `Applying BuildSlateDE ${targetVersion} update package…`,
+      };
+      await new Promise((r) => setTimeout(r, 350));
+
+      addPreviewNotification(
+        'System Update',
+        `BuildSlateDE ${targetVersion} Installed`,
+        'Reloading shell session to apply the update.',
+      );
+      previewUpdateState = {
+        ok: true,
+        running: false,
+        stage: 'restarting',
+        message: `Updated to ${targetVersion}! Reloading shell session…`,
+        error: '',
+        latestVersion: targetVersion,
+        assetUrl,
+        shouldReloadShell: true,
+      };
+    } catch (err: any) {
+      previewUpdateState = {
+        ok: false,
+        running: false,
+        stage: 'error',
+        message: `Update failed: ${err?.message || 'Download error'}`,
+        error: err?.message || 'Download error',
+        latestVersion: targetVersion,
+        assetUrl,
+        shouldReloadShell: false,
+      };
+    }
+  })();
+
+  res.json(previewUpdateState);
 });
 
 app.get('/api/desktop/session', (_req: Request, res: Response) => {

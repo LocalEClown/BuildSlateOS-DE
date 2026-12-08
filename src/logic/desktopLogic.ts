@@ -95,7 +95,7 @@ export function buildWaylandSessionDesktopEntry(execPath = '/usr/local/bin/build
   const safeExec = execPath.replace(/[\r\n]/g, '').trim() || '/usr/local/bin/buildslate-de-session';
   return [
     '[Desktop Entry]',
-    'Name=BuildSlateDE (v0.7.7 — Wayland)',
+    'Name=BuildSlateDE (v0.7.8 — Wayland)',
     'Comment=Native 10-foot Linux gaming & living-room desktop environment',
     `Exec=${safeExec} --wayland`,
     `TryExec=${safeExec}`,
@@ -110,7 +110,7 @@ export function buildX11SessionDesktopEntry(execPath = '/usr/local/bin/buildslat
   const safeExec = execPath.replace(/[\r\n]/g, '').trim() || '/usr/local/bin/buildslate-de-session';
   return [
     '[Desktop Entry]',
-    'Name=BuildSlateDE (v0.7.7 — X11 Fallback)',
+    'Name=BuildSlateDE (v0.7.8 — X11 Fallback)',
     'Comment=Native 10-foot Linux desktop environment over X11/Openbox',
     `Exec=${safeExec} --x11`,
     `TryExec=${safeExec}`,
@@ -200,7 +200,7 @@ export function pushDesktopNotification(
 ): { list: DesktopNotification[]; shouldPopToast: boolean; created: DesktopNotification } {
   const created: DesktopNotification = {
     id: input.id || `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    app: String(input.app || 'BuildSlateDE (v0.7.7)').slice(0, 48),
+    app: String(input.app || 'BuildSlateDE (v0.7.8)').slice(0, 48),
     title: String(input.title || 'Notification').slice(0, 120),
     body: String(input.body || '').slice(0, 320),
     urgency: input.urgency === 'critical' || input.urgency === 'low' ? input.urgency : 'normal',
@@ -454,5 +454,211 @@ export function compareSemverTags(a: string, b: string): number {
   }
   return 0;
 }
+
+export type ControlCenterPane = 'nav' | 'nav-foot' | 'cards';
+export type ControlCenterNavAction = 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back' | 'prevTab' | 'nextTab';
+
+export interface ControlCenterNavState {
+  pane: ControlCenterPane;
+  catIdx: number;
+  cardIdx: number;
+  footIdx: number;
+  multiIdx: number;
+  editing: boolean;
+}
+
+export interface ControlCenterNavMeta {
+  catCount: number;
+  cardCount: number;
+  cardKind?: 'options' | 'multi' | 'action' | 'input' | 'readonly';
+  multiCount?: number;
+}
+
+export interface ControlCenterNavStepResult {
+  state: ControlCenterNavState;
+  effect: 'none' | 'close' | 'tab' | 'foot_refresh' | 'foot_close' | 'step_option' | 'run_action' | 'select_multi' | 'focus_input';
+  delta?: number;
+}
+
+export function stepControlCenterNav(
+  prev: ControlCenterNavState,
+  action: ControlCenterNavAction,
+  meta: ControlCenterNavMeta,
+): ControlCenterNavStepResult {
+  const catCount = Math.max(1, meta.catCount);
+  const cardCount = Math.max(0, meta.cardCount);
+  const multiCount = Math.max(0, meta.multiCount || 0);
+  const next: ControlCenterNavState = { ...prev };
+
+  if (action === 'back') {
+    if (next.editing) {
+      next.editing = false;
+      return { state: next, effect: 'none' };
+    }
+    return { state: next, effect: 'close' };
+  }
+  if (action === 'prevTab' || action === 'nextTab') {
+    const delta = action === 'nextTab' ? 1 : -1;
+    next.editing = false;
+    next.catIdx = (next.catIdx + delta + catCount) % catCount;
+    next.cardIdx = 0;
+    next.multiIdx = 0;
+    return { state: next, effect: 'tab', delta };
+  }
+
+  if (next.pane === 'nav') {
+    if (action === 'up') {
+      if (next.catIdx > 0) {
+        next.catIdx -= 1;
+        next.cardIdx = 0;
+        next.multiIdx = 0;
+        return { state: next, effect: 'tab', delta: -1 };
+      }
+      next.pane = 'nav-foot';
+      next.footIdx = 1;
+      return { state: next, effect: 'none' };
+    }
+    if (action === 'down') {
+      if (next.catIdx < catCount - 1) {
+        next.catIdx += 1;
+        next.cardIdx = 0;
+        next.multiIdx = 0;
+        return { state: next, effect: 'tab', delta: 1 };
+      }
+      next.pane = 'nav-foot';
+      next.footIdx = 0;
+      return { state: next, effect: 'none' };
+    }
+    if (action === 'right' || action === 'confirm') {
+      next.pane = 'cards';
+      next.editing = false;
+      return { state: next, effect: 'none' };
+    }
+    return { state: next, effect: 'none' };
+  }
+
+  if (next.pane === 'nav-foot') {
+    if (action === 'up') {
+      if (next.footIdx > 0) {
+        next.footIdx = 0;
+        return { state: next, effect: 'none' };
+      }
+      next.pane = 'nav';
+      next.catIdx = catCount - 1;
+      next.cardIdx = 0;
+      next.multiIdx = 0;
+      return { state: next, effect: 'tab', delta: -1 };
+    }
+    if (action === 'down') {
+      if (next.footIdx < 1) {
+        next.footIdx = 1;
+        return { state: next, effect: 'none' };
+      }
+      next.pane = 'nav';
+      next.catIdx = 0;
+      next.cardIdx = 0;
+      next.multiIdx = 0;
+      return { state: next, effect: 'tab', delta: 1 };
+    }
+    if (action === 'left') {
+      next.footIdx = 0;
+      return { state: next, effect: 'none' };
+    }
+    if (action === 'right') {
+      if (next.footIdx === 0) {
+        next.footIdx = 1;
+      } else {
+        next.pane = 'cards';
+        next.editing = false;
+      }
+      return { state: next, effect: 'none' };
+    }
+    if (action === 'confirm') {
+      return { state: next, effect: next.footIdx === 0 ? 'foot_refresh' : 'foot_close' };
+    }
+    return { state: next, effect: 'none' };
+  }
+
+  // pane === 'cards'
+  if (next.editing) {
+    if (action === 'up' || action === 'down') {
+      next.editing = false;
+      if (cardCount > 0) {
+        next.cardIdx = action === 'up' ? (next.cardIdx - 1 + cardCount) % cardCount : (next.cardIdx + 1) % cardCount;
+      }
+      next.multiIdx = 0;
+      return { state: next, effect: 'none' };
+    }
+    if (action === 'left' || action === 'right') {
+      const delta = action === 'right' ? 1 : -1;
+      if (meta.cardKind === 'multi' && multiCount > 0) {
+        next.multiIdx = Math.max(0, Math.min(multiCount - 1, next.multiIdx + delta));
+        return { state: next, effect: 'none' };
+      }
+      if (meta.cardKind === 'options') {
+        return { state: next, effect: 'step_option', delta };
+      }
+      return { state: next, effect: 'none' };
+    }
+    if (action === 'confirm') {
+      if (meta.cardKind === 'multi' && multiCount > 0) {
+        return { state: next, effect: 'select_multi' };
+      }
+      next.editing = false;
+      return { state: next, effect: 'none' };
+    }
+    return { state: next, effect: 'none' };
+  }
+
+  if (action === 'up') {
+    if (cardCount > 0) next.cardIdx = (next.cardIdx - 1 + cardCount) % cardCount;
+    next.multiIdx = 0;
+    return { state: next, effect: 'none' };
+  }
+  if (action === 'down') {
+    if (cardCount > 0) next.cardIdx = (next.cardIdx + 1) % cardCount;
+    next.multiIdx = 0;
+    return { state: next, effect: 'none' };
+  }
+  if (action === 'left') {
+    next.pane = 'nav';
+    next.editing = false;
+    return { state: next, effect: 'none' };
+  }
+  if (action === 'confirm' && cardCount > 0) {
+    if (meta.cardKind === 'options' || (meta.cardKind === 'multi' && multiCount > 0)) {
+      next.editing = true;
+      return { state: next, effect: 'none' };
+    }
+    if (meta.cardKind === 'input') {
+      return { state: next, effect: 'focus_input' };
+    }
+    if (meta.cardKind === 'action') {
+      return { state: next, effect: 'run_action' };
+    }
+  }
+  return { state: next, effect: 'none' };
+}
+
+export function pickUpdateReleaseAsset(
+  assets: ReadonlyArray<{ name?: unknown; browser_download_url?: unknown }> | null | undefined,
+  fallbackUrl: string,
+): string {
+  const list = Array.isArray(assets) ? assets : [];
+  for (const a of list) {
+    const name = String(a?.name || '').toLowerCase();
+    const url = String(a?.browser_download_url || '').trim();
+    if (url && name.endsWith('.tar.gz') && (name.includes('linux') || name.includes('buildslate'))) {
+      return url;
+    }
+  }
+  for (const a of list) {
+    const name = String(a?.name || '').toLowerCase();
+    const url = String(a?.browser_download_url || '').trim();
+    if (url && name.endsWith('.tar.gz')) return url;
+  }
+  return fallbackUrl;
+}
+
 
 

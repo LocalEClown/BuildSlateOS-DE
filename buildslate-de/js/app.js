@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.7 application runtime */
+/* Main BuildSlateDE v0.7.8 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
 
@@ -7694,12 +7694,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.7"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.7"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.8"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.8"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.7";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.8";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -7714,7 +7714,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.7"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.8"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -8137,7 +8137,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.7");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.8");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -14970,6 +14970,7 @@
           openGuide(tab || "main");
         },
         openPower: openPowerModal,
+        openOsk: (el) => openOsk(el),
         playSfx: (k) => window.LauncherAudio.playSfx(k, ui.audio),
         onOverlayChange: () => {
           if (!window.DesktopShell.isOpen()) updateFocusVisuals();

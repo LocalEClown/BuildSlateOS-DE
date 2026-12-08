@@ -32,6 +32,7 @@ import signal
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -43,7 +44,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeou
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.7"
+VERSION = "0.7.8"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "custom-launcher")
@@ -7762,12 +7763,46 @@ def _desktop_parse_semver(tag):
     return tuple(int(m.group(i) or 0) for i in (1, 2, 3))
 
 
+_DE_UPDATE_LOCK = threading.Lock()
+_DE_UPDATE_STATE = {
+    "ok": True,
+    "running": False,
+    "stage": "idle",
+    "message": "",
+    "error": "",
+    "latestVersion": "v" + VERSION,
+    "assetUrl": "",
+    "shouldReloadShell": False,
+}
+
+
+def _pick_update_release_asset(assets, fallback_url):
+    if isinstance(assets, list):
+        for a in assets:
+            if not isinstance(a, dict):
+                continue
+            name = str(a.get("name") or "").lower()
+            dl = str(a.get("browser_download_url") or "").strip()
+            if dl and name.endswith(".tar.gz") and ("linux" in name or "buildslate" in name):
+                return dl
+        for a in assets:
+            if not isinstance(a, dict):
+                continue
+            name = str(a.get("name") or "").lower()
+            dl = str(a.get("browser_download_url") or "").strip()
+            if dl and name.endswith(".tar.gz"):
+                return dl
+    return fallback_url
+
+
 def _desktop_check_update():
     cur_tag = "v" + VERSION
     latest = cur_tag
     name = "BuildSlateDE %s (LocalEClown/BuildSlateOS-DE)" % cur_tag
     body = "Unified version syncing across Settings, Control Center, library API, and native Linux launcher."
     url = "https://github.com/LocalEClown/BuildSlateOS-DE"
+    fallback_asset = "https://github.com/LocalEClown/BuildSlateOS-DE/archive/refs/heads/main.tar.gz"
+    asset_url = fallback_asset
     try:
         req = urllib.request.Request(
             "https://api.github.com/repos/LocalEClown/BuildSlateOS-DE/releases/latest",
@@ -7784,30 +7819,183 @@ def _desktop_check_update():
                     body = str(data["body"])
                 if data.get("html_url"):
                     url = str(data["html_url"])
+                asset_url = _pick_update_release_asset(data.get("assets"), fallback_asset)
     except Exception:
         pass
     if _desktop_parse_semver(latest) < _desktop_parse_semver(cur_tag):
         latest = cur_tag
         name = "BuildSlateDE %s (LocalEClown/BuildSlateOS-DE)" % cur_tag
+    update_available = _desktop_parse_semver(latest) > _desktop_parse_semver(cur_tag)
     return {
         "ok": True,
         "currentVersion": cur_tag,
         "latestVersion": latest,
+        "updateAvailable": update_available,
         "releaseName": name,
         "releaseNotes": body,
         "htmlUrl": url,
+        "assetUrl": asset_url,
     }
 
 
-def _desktop_apply_update():
-    cur_tag = "v" + VERSION
-    return {
-        "ok": True,
-        "message": "Update package ready from LocalEClown/BuildSlateOS-DE.",
-        "latestVersion": cur_tag,
-        "downloadUrl": "https://github.com/LocalEClown/BuildSlateOS-DE/archive/refs/heads/main.tar.gz",
-        "instructions": "curl -L https://github.com/LocalEClown/BuildSlateOS-DE/archive/refs/heads/main.tar.gz | tar -xz && cd BuildSlateOS-DE-* && sudo ./install-de.sh",
-    }
+def _desktop_update_status():
+    with _DE_UPDATE_LOCK:
+        return dict(_DE_UPDATE_STATE)
+
+
+def _set_de_update_state(**patch):
+    with _DE_UPDATE_LOCK:
+        _DE_UPDATE_STATE.update(patch)
+        return dict(_DE_UPDATE_STATE)
+
+
+def _find_extracted_de_dir(root_dir):
+    direct = os.path.join(root_dir, "buildslate-de")
+    if os.path.isfile(os.path.join(direct, "launcher.py")):
+        return direct
+    for dirpath, _dirnames, filenames in os.walk(root_dir):
+        if "launcher.py" in filenames and ("install-de.sh" in filenames or os.path.basename(dirpath) == "buildslate-de"):
+            return dirpath
+    return None
+
+
+def _copy_de_tree(src_dir, dst_dir):
+    os.makedirs(os.path.join(dst_dir, "js"), exist_ok=True)
+    os.makedirs(os.path.join(dst_dir, "session"), exist_ok=True)
+    for fn in ("launcher.py", "index.html", "styles.css", "icon.svg", "SETUP.txt", "install-de.sh"):
+        sp = os.path.join(src_dir, fn)
+        if os.path.isfile(sp):
+            shutil.copy2(sp, os.path.join(dst_dir, fn))
+    for sub in ("js", "session"):
+        s_sub = os.path.join(src_dir, sub)
+        d_sub = os.path.join(dst_dir, sub)
+        if os.path.isdir(s_sub):
+            for fn in os.listdir(s_sub):
+                sp = os.path.join(s_sub, fn)
+                if os.path.isfile(sp):
+                    shutil.copy2(sp, os.path.join(d_sub, fn))
+
+
+def _desktop_apply_update(req_body=None):
+    with _DE_UPDATE_LOCK:
+        if _DE_UPDATE_STATE.get("running"):
+            return dict(_DE_UPDATE_STATE)
+
+    body = req_body if isinstance(req_body, dict) else {}
+    info = _desktop_check_update()
+    target_version = str(body.get("latestVersion") or info.get("latestVersion") or ("v" + VERSION))
+    asset_url = str(body.get("assetUrl") or info.get("assetUrl") or "https://github.com/LocalEClown/BuildSlateOS-DE/archive/refs/heads/main.tar.gz").strip()
+    if not asset_url.startswith(("https://github.com/", "https://objects.githubusercontent.com/")):
+        asset_url = "https://github.com/LocalEClown/BuildSlateOS-DE/archive/refs/heads/main.tar.gz"
+
+    _set_de_update_state(
+        ok=True,
+        running=True,
+        stage="downloading",
+        message="Downloading BuildSlateDE %s from LocalEClown/BuildSlateOS-DE…" % target_version,
+        error="",
+        latestVersion=target_version,
+        assetUrl=asset_url,
+        shouldReloadShell=False,
+    )
+
+    def _run_update():
+        tmp_dir = None
+        try:
+            tmp_dir = tempfile.mkdtemp(prefix="buildslate-de-upd-")
+            archive_path = os.path.join(tmp_dir, "update.tar.gz")
+            extract_dir = os.path.join(tmp_dir, "extracted")
+            os.makedirs(extract_dir, exist_ok=True)
+
+            req = urllib.request.Request(asset_url, headers={"User-Agent": "BuildSlateDE/" + VERSION})
+            with urllib.request.urlopen(req, timeout=45) as resp, open(archive_path, "wb") as out_f:
+                shutil.copyfileobj(resp, out_f)
+
+            _set_de_update_state(
+                stage="extracting",
+                message="Extracting BuildSlateDE %s update package…" % target_version,
+            )
+
+            with tarfile.open(archive_path, "r:gz") as tf:
+                base_abs = os.path.abspath(extract_dir)
+                for member in tf.getmembers():
+                    member_abs = os.path.abspath(os.path.join(base_abs, member.name))
+                    if not (member_abs == base_abs or member_abs.startswith(base_abs + os.sep)):
+                        raise ValueError("Unsafe path in update archive: %s" % member.name)
+                tf.extractall(extract_dir)
+
+            src_de = _find_extracted_de_dir(extract_dir)
+            if not src_de:
+                raise RuntimeError("Downloaded package did not contain buildslate-de runtime files.")
+
+            _set_de_update_state(
+                stage="installing",
+                message="Installing BuildSlateDE %s…" % target_version,
+            )
+
+            is_system_install = (
+                os.environ.get("COUCH_DE_SESSION") == "1"
+                or os.path.abspath(APP_DIR) == "/opt/buildslate-de"
+                or os.path.isfile("/usr/share/wayland-sessions/buildslate-de.desktop")
+            )
+
+            installer_path = os.path.join(src_de, "install-de.sh")
+            if is_system_install and os.path.isfile(installer_path):
+                res = subprocess.run(["bash", installer_path, "--skip-deps"], capture_output=True, text=True, timeout=180)
+                if res.returncode != 0:
+                    err_msg = (res.stderr or res.stdout or "System installer returned non-zero exit status").strip().splitlines()[-1]
+                    raise RuntimeError(err_msg)
+            elif os.access(APP_DIR, os.W_OK):
+                _copy_de_tree(src_de, APP_DIR)
+            elif os.path.isfile(installer_path):
+                res = subprocess.run(["bash", installer_path, "--skip-deps"], capture_output=True, text=True, timeout=180)
+                if res.returncode != 0:
+                    err_msg = (res.stderr or res.stdout or "Installer returned non-zero exit status").strip().splitlines()[-1]
+                    raise RuntimeError(err_msg)
+            else:
+                raise PermissionError("BuildSlateDE directory is not writable and installer script is unavailable.")
+
+            in_de_session = os.environ.get("COUCH_DE_SESSION") == "1"
+            action_mode = "logout" if in_de_session else "restart"
+            _de_push_notification(
+                "System Update",
+                "BuildSlateDE %s Installed" % target_version,
+                "Logging out to reload session…" if in_de_session else "Restarting BuildSlateDE shell…",
+            )
+            _set_de_update_state(
+                ok=True,
+                running=False,
+                stage="restarting",
+                message=(
+                    "Updated to %s! Logging out cleanly to launch the updated session…" % target_version
+                    if in_de_session
+                    else "Updated to %s! Restarting BuildSlateDE shell…" % target_version
+                ),
+                shouldReloadShell=not in_de_session,
+            )
+            if not DRY_LAUNCH:
+                def _delayed_relogin():
+                    time.sleep(1.1)
+                    _perform_power_action(action_mode)
+                threading.Thread(target=_delayed_relogin, daemon=True).start()
+        except Exception as exc:
+            _set_de_update_state(
+                ok=False,
+                running=False,
+                stage="error",
+                error=str(exc) or "Update failed",
+                message="Update failed: %s" % (str(exc) or "unknown error"),
+                shouldReloadShell=False,
+            )
+        finally:
+            if tmp_dir:
+                try:
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
+                except Exception:
+                    pass
+
+    threading.Thread(target=_run_update, daemon=True).start()
+    return _desktop_update_status()
 
 
 def _desktop_list_displays():
@@ -11715,6 +11903,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, _desktop_session_info())
         if path == "/api/desktop/update/check":
             return self._json(200, _desktop_check_update())
+        if path == "/api/desktop/update/status":
+            return self._json(200, _desktop_update_status())
         if path == "/api/desktop/displays":
             return self._json(200, _desktop_list_displays())
         if path == "/api/desktop/network":
@@ -12267,7 +12457,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/desktop/displays":
             return self._json(200, _desktop_apply_display(req))
         if path == "/api/desktop/update/apply":
-            return self._json(200, _desktop_apply_update())
+            return self._json(200, _desktop_apply_update(req))
 
         if path == "/api/desktop/network/wifi-toggle":
             if shutil.which("nmcli"):

@@ -1,13 +1,16 @@
-/* BuildSlateDE v0.7.7 — Native Linux Desktop Environment Shell Controller
- * Manages the Top Bar system tray, Desktop Control Center (Session & Install, Displays,
- * Wi-Fi & Network, Bluetooth, Audio Devices, Storage & Drives, Power & Security),
- * Window Overview switcher, Lock Screen overlay, and Desktop Notification Center.
+/* BuildSlateDE v0.7.8 — Native Linux Desktop Environment Shell Controller
+ * Control Center mirrors Settings 2's exact 3-pane layout, card UI, and
+ * controller/keyboard state machine (nav <-> nav-foot <-> cards <-> editing),
+ * plus automatic in-app GitHub update launch + session relogin/restart.
  */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
 
+  const ARROW_LEFT_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`;
+  const ARROW_RIGHT_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`;
+
   const DE_TABS = [
-    { id: "session", label: "Session & Install", desc: "Native Wayland/X11 desktop session, compositor, shell host, and Linux installer" },
+    { id: "session", label: "Session & Install", desc: "System status, one-click GitHub updates, Wayland/X11 compositor, and native installer" },
     { id: "displays", label: "Displays", desc: "Monitors, resolution, refresh rate, scaling, HDR/VRR, Night Light, and brightness" },
     { id: "network", label: "Wi-Fi & Network", desc: "Wireless networks, Ethernet connection, IP address, and VPN integration" },
     { id: "bluetooth", label: "Bluetooth", desc: "Pair and manage wireless controllers, headphones, and keyboards" },
@@ -18,8 +21,19 @@
 
   const state = {
     hubOpen: false,
-    hubTab: "session",
-    hubFocusIdx: 0,
+    hubPane: "nav", // "nav" | "nav-foot" | "cards"
+    hubCatIdx: 0,
+    hubCardIdx: 0,
+    hubMultiIdx: 0,
+    hubFootIdx: 0,
+    hubEditing: false,
+    hubVertLockUntil: 0,
+    hubCards: [],
+    wifiPwDraft: "",
+    pinDraft: "",
+    updateInfo: null,
+    updateStatus: null,
+    updatePollTimer: null,
     winOpen: false,
     winFocusIdx: 0,
     locked: false,
@@ -41,10 +55,16 @@
       openFileBrowser: null,
       openGuide: null,
       openPower: null,
+      openOsk: null,
       playSfx: () => {},
       onOverlayChange: () => {},
     },
   };
+
+  function currentVersion() {
+    const raw = (state.session && state.session.version) || (window.LIBRARY && window.LIBRARY.version) || "0.7.8";
+    return String(raw).replace(/^v/i, "");
+  }
 
   function escHtml(str) {
     return String(str == null ? "" : str)
@@ -74,30 +94,28 @@
   async function apiGet(url) {
     try {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 4000);
+      const timer = setTimeout(() => ctrl.abort(), 5000);
       const r = await fetch(url, { signal: ctrl.signal });
       clearTimeout(timer);
       const j = await r.json();
       return j || { ok: false };
     } catch {
-      return {
-        ok: true,
-        currentVersion: "v0.7.7",
-        latestVersion: "v0.7.7",
-        releaseName: "BuildSlateDE v0.7.7 (LocalEClown/BuildSlateOS-DE)",
-        releaseNotes: "Up to date with LocalEClown/BuildSlateOS-DE repository.",
-      };
+      return { ok: false };
     }
   }
 
   async function apiPost(url, payload) {
-    const r = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload || {}),
-    });
-    const j = await r.json().catch(() => ({ ok: false }));
-    return { status: r.status, ok: r.ok && j.ok !== false, data: j };
+    try {
+      const r = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload || {}),
+      });
+      const j = await r.json().catch(() => ({ ok: false }));
+      return { status: r.status, ok: r.ok && j.ok !== false, data: j };
+    } catch {
+      return { status: 0, ok: false, data: { ok: false, error: "Network request failed" } };
+    }
   }
 
   /* ---------- Top Bar Native DE System Tray ---------- */
@@ -190,9 +208,10 @@
   }
 
   async function refreshActiveHubTab() {
-    if (state.hubTab === "session" || state.hubTab === "power") {
+    const tab = (DE_TABS[state.hubCatIdx] || DE_TABS[0]).id;
+    if (tab === "session" || tab === "power") {
       await refreshSession();
-    } else if (state.hubTab === "displays") {
+    } else if (tab === "displays") {
       const j = await apiGet("/api/desktop/displays");
       if (j && j.ok) {
         state.displays = j;
@@ -200,20 +219,119 @@
           state.selectedDisplayOutput = j.displays[0].output;
         }
       }
-    } else if (state.hubTab === "network") {
+    } else if (tab === "network") {
       const j = await apiGet("/api/desktop/network");
       if (j && j.ok) state.network = j;
-    } else if (state.hubTab === "bluetooth") {
+    } else if (tab === "bluetooth") {
       const j = await apiGet("/api/desktop/bluetooth");
       if (j && j.ok) state.bluetooth = j;
-    } else if (state.hubTab === "audio") {
+    } else if (tab === "audio") {
       const j = await apiGet("/api/desktop/audio-devices");
       if (j && j.ok) state.audio = j;
-    } else if (state.hubTab === "storage") {
+    } else if (tab === "storage") {
       const j = await apiGet("/api/desktop/storage");
       if (j && j.ok) state.storage = Array.isArray(j.drives) ? j.drives : [];
     }
-    renderHubBody();
+    if (state.hubOpen) renderHub();
+  }
+
+  /* ---------- Live In-App Updater ---------- */
+  function stopUpdatePoller() {
+    if (state.updatePollTimer) {
+      clearInterval(state.updatePollTimer);
+      state.updatePollTimer = null;
+    }
+  }
+
+  function startUpdatePoller() {
+    stopUpdatePoller();
+    state.updatePollTimer = setInterval(async () => {
+      const st = await apiGet("/api/desktop/update/status");
+      if (!st || !st.ok) return;
+      state.updateStatus = st;
+      if (state.hubOpen && (DE_TABS[state.hubCatIdx] || {}).id === "session") {
+        renderHub();
+      }
+      if (!st.running) {
+        stopUpdatePoller();
+        if (st.stage === "restarting" || st.stage === "done") {
+          state.hooks.toast(st.message || "Update installed! Restarting session…");
+          if (st.shouldReloadShell) {
+            setTimeout(() => window.location.reload(), 1100);
+          }
+        } else if (st.stage === "error") {
+          state.hooks.toast(st.error || st.message || "Update failed");
+        }
+      }
+    }, 450);
+  }
+
+  async function checkUpdates() {
+    state.updateStatus = {
+      ok: true,
+      running: true,
+      stage: "checking",
+      message: "Checking LocalEClown/BuildSlateOS-DE releases on GitHub…",
+    };
+    renderHub();
+    const res = await apiGet("/api/desktop/update/check");
+    if (res && res.ok) {
+      state.updateInfo = res;
+      state.updateStatus = {
+        ok: true,
+        running: false,
+        stage: "checked",
+        message: res.updateAvailable
+          ? `New release ${res.latestVersion} is ready (Installed: ${res.currentVersion})`
+          : `Up to date: ${res.latestVersion} (Current: ${res.currentVersion})`,
+      };
+      state.hooks.toast(`Latest release: ${res.latestVersion}`);
+    } else {
+      state.updateStatus = {
+        ok: false,
+        running: false,
+        stage: "error",
+        error: "Could not reach GitHub update server",
+      };
+    }
+    renderHub();
+  }
+
+  async function launchUpdate() {
+    if (state.updateStatus && state.updateStatus.running) return;
+    state.updateStatus = {
+      ok: true,
+      running: true,
+      stage: "starting",
+      message: "Launching in-app update from LocalEClown/BuildSlateOS-DE…",
+    };
+    renderHub();
+    state.hooks.toast("Launching BuildSlateDE update…");
+    const r = await apiPost("/api/desktop/update/apply", {
+      assetUrl: (state.updateInfo && state.updateInfo.assetUrl) || "",
+      latestVersion: (state.updateInfo && state.updateInfo.latestVersion) || "",
+    });
+    if (r.ok) {
+      state.updateStatus = r.data;
+      renderHub();
+      if (r.data && r.data.running) {
+        startUpdatePoller();
+      } else if (r.data && (r.data.stage === "restarting" || r.data.stage === "done")) {
+        state.hooks.toast(r.data.message || "Update installed! Restarting session…");
+        if (r.data.shouldReloadShell) {
+          setTimeout(() => window.location.reload(), 1100);
+        }
+      }
+    } else {
+      state.updateStatus = {
+        ok: false,
+        running: false,
+        stage: "error",
+        error: (r.data && (r.data.error || r.data.message)) || "Update failed to launch",
+      };
+      state.hooks.toast(state.updateStatus.error);
+      renderHub();
+    }
   }
 
   /* ---------- Live Slide-in OS Notification Popup ---------- */
@@ -275,19 +393,1119 @@
     });
   }
 
-  /* ---------- Desktop Control Center Modal ---------- */
-  function open(tabId) {
-    const modal = $("#de-hub-modal");
-    if (!modal) return;
-    if (tabId && DE_TABS.some((t) => t.id === tabId)) {
-      state.hubTab = tabId;
+  /* ---------- Control Center Card Descriptors (Settings 2 Exact Pattern) ---------- */
+  function getHubCards() {
+    const tab = (DE_TABS[state.hubCatIdx] || DE_TABS[0]).id;
+    const ver = currentVersion();
+
+    if (tab === "session") {
+      const s = state.session || {
+        version: ver,
+        isDesktopSession: true,
+        sessionType: "wayland",
+        compositor: "labwc",
+        preferredCompositor: "auto",
+        shellBackend: "webkitgtk",
+        preferredShell: "auto",
+        deInstalled: true,
+        autologinEnabled: false,
+        hostname: "couch-linux",
+        username: "deck",
+        distro: "Linux",
+        kernel: "Linux",
+        uptimeSec: 0,
+        cpu: "Detecting…",
+        gpu: "Detecting…",
+        ramTotalGb: 16,
+        availableSessions: [],
+      };
+      const otherSessions = (s.availableSessions || []).filter((x) => !x.active);
+      const upd = state.updateInfo;
+      const ust = state.updateStatus;
+      const isUpdating = Boolean(ust && ust.running);
+      let updateDesc = `Installed: v${ver} · Repository: LocalEClown/BuildSlateOS-DE`;
+      if (ust && ust.message) updateDesc = ust.message;
+      else if (ust && ust.error) updateDesc = ust.error;
+      else if (upd) {
+        updateDesc = upd.updateAvailable
+          ? `Update available: ${upd.latestVersion} (Current: ${upd.currentVersion})`
+          : `Latest Release: ${upd.latestVersion} (Current: ${upd.currentVersion})`;
+      }
+
+      const compOpts = [
+        { value: "auto", label: "Auto (kwin_wayland → labwc)" },
+        { value: "kwin_wayland", label: "kwin_wayland" },
+        { value: "labwc", label: "labwc" },
+        { value: "gamescope", label: "gamescope" },
+        { value: "cage", label: "cage" },
+        { value: "openbox", label: "openbox (X11)" },
+      ];
+      const shellOpts = [
+        { value: "auto", label: "Auto (WebKitGTK → Chromium)" },
+        { value: "webkitgtk", label: "Native WebKitGTK" },
+        { value: "qtwebengine", label: "Native Qt6 WebEngine" },
+        { value: "chromium", label: "Chromium Kiosk" },
+        { value: "firefox", label: "Firefox Kiosk" },
+      ];
+
+      const cards = [
+        {
+          sectionHeader: "System Update (LocalEClown/BuildSlateOS-DE)",
+          label: "Check for Updates",
+          desc: updateDesc,
+          action: true,
+          getActionLabel: () => (ust && ust.stage === "checking" ? "Checking…" : "Check Updates"),
+          run: () => checkUpdates(),
+        },
+        {
+          label: upd && upd.updateAvailable
+            ? `Install Update (${upd.latestVersion}) & Relogin`
+            : "Install Latest Update & Relogin",
+          desc: isUpdating
+            ? ((ust && ust.message) || "Applying update…")
+            : "Downloads, extracts, installs, and logs out / restarts session automatically if needed",
+          action: true,
+          getActionLabel: () => (isUpdating ? "Updating…" : "Launch Update"),
+          run: () => launchUpdate(),
+        },
+        {
+          sectionHeader: "Compositor & Native Shell Host",
+          label: "Wayland / X11 Compositor",
+          desc: "Select compositor backend for desktop sessions and gamescope HDR/FSR",
+          getOptions: () => compOpts,
+          getIndex: () => Math.max(0, compOpts.findIndex((o) => o.value === (s.preferredCompositor || "auto"))),
+          setIndex: async (idx) => {
+            const choice = compOpts[idx].value;
+            const r = await apiPost("/api/desktop/session-config", { preferredCompositor: choice });
+            if (r.ok) {
+              await refreshSession();
+              state.hooks.toast("Compositor set to " + choice);
+            }
+          },
+        },
+        {
+          label: "Desktop Shell Renderer",
+          desc: "Native WebKitGTK / Qt6 borderless host removes external browser chrome",
+          getOptions: () => shellOpts,
+          getIndex: () => Math.max(0, shellOpts.findIndex((o) => o.value === (s.preferredShell || "auto"))),
+          setIndex: async (idx) => {
+            const choice = shellOpts[idx].value;
+            const r = await apiPost("/api/desktop/session-config", { preferredShell: choice });
+            if (r.ok) {
+              await refreshSession();
+              state.hooks.toast("Shell renderer set to " + choice);
+            }
+          },
+        },
+        {
+          label: "Boot Directly into BuildSlateDE (SDDM Auto-Login)",
+          desc: "Skip display manager login prompt on boot and launch BuildSlateDE automatically",
+          getOptions: () => [{ value: false, label: "Disabled" }, { value: true, label: "Enabled" }],
+          getIndex: () => (s.autologinEnabled ? 1 : 0),
+          setIndex: async (idx) => {
+            const next = idx === 1;
+            const r = await apiPost("/api/desktop/session-config", { autologinEnabled: next });
+            if (r.ok) {
+              await refreshSession();
+              state.hooks.toast(next ? "SDDM Auto-Login enabled" : "SDDM Auto-Login disabled");
+            }
+          },
+        },
+        {
+          sectionHeader: "System Overview",
+          label: "Session Mode",
+          desc: `${(s.sessionType || "wayland").toUpperCase()} · ${s.compositor || "labwc"} · ${s.shellBackend || "webkitgtk"}`,
+          readonly: true,
+          getReadonlyLabel: () => (s.isDesktopSession ? "Native Linux DE" : "App Window Mode"),
+        },
+        {
+          label: "Operating System",
+          desc: `${s.kernel || "Linux"} · Up ${formatUptime(s.uptimeSec)}`,
+          readonly: true,
+          getReadonlyLabel: () => s.distro || "Linux",
+        },
+        {
+          label: "Hardware & Login",
+          desc: `${s.cpu || "CPU"} · ${s.gpu || "GPU"} · ${Number(s.ramTotalGb || 16)} GB RAM`,
+          readonly: true,
+          getReadonlyLabel: () => `${s.username || "user"}@${s.hostname || "linux"}`,
+        },
+        {
+          sectionHeader: "Installer & Diagnostics",
+          label: `Download BuildSlateDE v${ver} Package`,
+          desc: `Download buildslate-de-v${ver}-linux.tar.gz for offline or fresh Linux installation`,
+          action: true,
+          getActionLabel: () => "Download",
+          run: () => {
+            const a = document.createElement("a");
+            a.href = "/api/download-linux-bundle";
+            a.download = `buildslate-de-v${ver}-linux.tar.gz`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            state.hooks.toast(`Downloading buildslate-de-v${ver}-linux.tar.gz…`);
+          },
+        },
+        {
+          label: "Send Test Notification",
+          desc: "Preview native BuildSlateDE slide-in desktop notification alerts",
+          action: true,
+          getActionLabel: () => "Send Test",
+          run: async () => {
+            const r = await apiPost("/api/desktop/notifications/test", {
+              title: "BuildSlateDE Notification Daemon Active",
+              body: "Desktop alerts from Steam, Bluetooth, USB drives, and Linux apps will appear here.",
+            });
+            if (r.ok) {
+              await refreshNotifications();
+              showNotifPopup("BuildSlateDE", r.data.notification.title, r.data.notification.body);
+            }
+          },
+        },
+      ];
+
+      if (otherSessions.length) {
+        otherSessions.forEach((osess, i) => {
+          cards.push({
+            sectionHeader: i === 0 ? "Switch Desktop Session" : undefined,
+            label: `Switch to ${osess.name}`,
+            desc: `Log out of BuildSlateDE and start ${osess.name} via your display manager`,
+            action: true,
+            getActionLabel: () => "Switch",
+            run: async () => {
+              const r = await apiPost("/api/system/power", { action: "switch_session", session: osess.id, confirmed: true });
+              if (r.ok) state.hooks.toast(r.data.message || "Switching desktop session…");
+            },
+          });
+        });
+      }
+      return cards;
     }
-    state.wifiPromptSsid = null;
-    state.hubOpen = true;
-    modal.classList.remove("hidden");
+
+    if (tab === "displays") {
+      const d = state.displays || { displays: [], brightness: 80, nightLightEnabled: false, nightLightTemp: 4500 };
+      const list = Array.isArray(d.displays) ? d.displays : [];
+      const cur = list.find((x) => x.output === state.selectedDisplayOutput) || list[0];
+      if (cur) state.selectedDisplayOutput = cur.output;
+
+      const applyCurDisplay = async (patch) => {
+        if (!cur) return;
+        const payload = Object.assign({
+          output: cur.output,
+          resolution: cur.resolution,
+          refreshHz: cur.refreshHz,
+          scale: cur.scale,
+          vrr: cur.vrr,
+          hdr: cur.hdr,
+        }, patch);
+        const r = await apiPost("/api/desktop/displays", payload);
+        if (r.ok) {
+          state.displays = r.data;
+          refreshNotifications();
+          state.hooks.toast(`Display ${cur.output} updated`);
+          renderHub();
+        }
+      };
+
+      const cards = [];
+      if (list.length) {
+        cards.push({
+          sectionHeader: "Connected Outputs",
+          label: "Active Display Output",
+          desc: "Select which monitor or TV to configure below",
+          multiToggle: true,
+          isActionButtons: false,
+          items: list.map((m) => ({
+            id: m.output,
+            label: `${m.name || m.output} (${m.resolution} @ ${m.refreshHz}Hz)`,
+            checked: cur && m.output === cur.output,
+          })),
+          onSelect: (id) => {
+            state.selectedDisplayOutput = id;
+            renderHub();
+          },
+        });
+      }
+      if (cur) {
+        const modes = (cur.modes && cur.modes.length ? cur.modes : [cur.resolution]).map((m) => ({ value: m, label: m }));
+        const rates = (cur.rates && cur.rates.length ? cur.rates : [cur.refreshHz]).map((hz) => ({ value: Number(hz), label: `${hz} Hz` }));
+        const scales = [1.0, 1.25, 1.5, 1.75, 2.0].map((sc) => ({ value: sc, label: `${Math.round(sc * 100)}%` }));
+
+        cards.push(
+          {
+            sectionHeader: `Display Mode (${cur.output})`,
+            label: "Resolution",
+            desc: "Native Wayland / X11 display mode",
+            getOptions: () => modes,
+            getIndex: () => Math.max(0, modes.findIndex((m) => m.value === cur.resolution)),
+            setIndex: (idx) => applyCurDisplay({ resolution: modes[idx].value }),
+          },
+          {
+            label: "Refresh Rate",
+            desc: "Output frame cadence",
+            getOptions: () => rates,
+            getIndex: () => Math.max(0, rates.findIndex((r) => r.value === Number(cur.refreshHz))),
+            setIndex: (idx) => applyCurDisplay({ refreshHz: rates[idx].value }),
+          },
+          {
+            label: "UI Scaling",
+            desc: "HiDPI / 4K living-room TV scale",
+            getOptions: () => scales,
+            getIndex: () => {
+              let best = 0;
+              let minDiff = Infinity;
+              scales.forEach((sc, i) => {
+                const diff = Math.abs(sc.value - Number(cur.scale || 1));
+                if (diff < minDiff) { minDiff = diff; best = i; }
+              });
+              return best;
+            },
+            setIndex: (idx) => applyCurDisplay({ scale: scales[idx].value }),
+          },
+          {
+            label: "Adaptive Sync (VRR / FreeSync)",
+            desc: "Eliminates screen tearing in labwc & gamescope",
+            getOptions: () => [{ value: false, label: "Off" }, { value: true, label: "On" }],
+            getIndex: () => (cur.vrr ? 1 : 0),
+            setIndex: (idx) => applyCurDisplay({ vrr: idx === 1 }),
+          },
+          {
+            label: "HDR Output",
+            desc: "High Dynamic Range when supported by display & gamescope",
+            getOptions: () => [{ value: false, label: "Off" }, { value: true, label: "On" }],
+            getIndex: () => (cur.hdr ? 1 : 0),
+            setIndex: (idx) => applyCurDisplay({ hdr: idx === 1 }),
+          },
+        );
+      }
+
+      const brightOpts = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map((v) => ({ value: v, label: `${v}%` }));
+      cards.push(
+        {
+          sectionHeader: "Brightness & Night Light",
+          label: "Display Brightness",
+          desc: "Controlled via Linux backlight / brightnessctl",
+          getOptions: () => brightOpts,
+          getIndex: () => {
+            const curB = Number(d.brightness ?? 80);
+            let best = 0;
+            let minDiff = Infinity;
+            brightOpts.forEach((o, i) => {
+              const diff = Math.abs(o.value - curB);
+              if (diff < minDiff) { minDiff = diff; best = i; }
+            });
+            return best;
+          },
+          setIndex: async (idx) => {
+            const r = await apiPost("/api/desktop/displays", { brightness: brightOpts[idx].value });
+            if (r.ok) state.displays = r.data;
+          },
+        },
+        {
+          label: "Night Light",
+          desc: `Warm color temperature for late-night sessions (${Number(d.nightLightTemp || 4500)}K)`,
+          getOptions: () => [{ value: false, label: "Off" }, { value: true, label: "On" }],
+          getIndex: () => (d.nightLightEnabled ? 1 : 0),
+          setIndex: async (idx) => {
+            const r = await apiPost("/api/desktop/displays", { nightLightEnabled: idx === 1 });
+            if (r.ok) {
+              state.displays = r.data;
+              renderHub();
+            }
+          },
+        },
+      );
+      return cards;
+    }
+
+    if (tab === "network") {
+      const net = state.network || { wifiEnabled: true, ethernetConnected: false, ethernetName: "", activeSsid: "", ipAddress: "", networks: [] };
+      const cards = [
+        {
+          sectionHeader: "Connection Status",
+          label: "Ethernet",
+          desc: net.ethernetName || "No wired link detected",
+          readonly: true,
+          getReadonlyLabel: () => (net.ethernetConnected ? "Connected" : "Unplugged"),
+        },
+        {
+          label: "Wi-Fi",
+          desc: `IP: ${net.ipAddress || "—"}`,
+          readonly: true,
+          getReadonlyLabel: () => (net.wifiEnabled ? (net.activeSsid || "Not Connected") : "Disabled"),
+        },
+        {
+          label: "Wi-Fi Radio",
+          desc: "Enable or disable wireless networking via NetworkManager",
+          getOptions: () => [{ value: false, label: "Off" }, { value: true, label: "On" }],
+          getIndex: () => (net.wifiEnabled ? 1 : 0),
+          setIndex: async (idx) => {
+            const r = await apiPost("/api/desktop/network/wifi-toggle", { enabled: idx === 1 });
+            if (r.ok) {
+              state.network = r.data;
+              await refreshSession();
+              renderHub();
+            }
+          },
+        },
+        {
+          label: "Rescan Networks",
+          desc: "Scan nearby 2.4 GHz and 5 GHz wireless access points",
+          action: true,
+          getActionLabel: () => "Rescan",
+          run: async () => {
+            await refreshActiveHubTab();
+            state.hooks.toast("Wi-Fi networks refreshed");
+          },
+        },
+      ];
+
+      if (state.wifiPromptSsid) {
+        cards.push({
+          sectionHeader: "Wi-Fi Passphrase",
+          label: `Connect to ${state.wifiPromptSsid}`,
+          desc: "Enter WPA/WPA2 passphrase (press Enter or click Connect)",
+          input: true,
+          inputId: "de-wifi-pw",
+          inputType: "password",
+          placeholder: "Wi-Fi passphrase…",
+          value: state.wifiPwDraft,
+          actionLabel: "Connect",
+          onChange: (val) => { state.wifiPwDraft = val; },
+          onSubmit: async (password) => {
+            const ssid = state.wifiPromptSsid;
+            const r = await apiPost("/api/desktop/network/wifi-connect", { ssid, password });
+            if (r.ok) {
+              state.wifiPromptSsid = null;
+              state.wifiPwDraft = "";
+              state.network = r.data;
+              await refreshSession();
+              refreshNotifications();
+              state.hooks.toast(`Connected to ${ssid}`);
+              renderHub();
+            } else {
+              state.hooks.toast((r.data && r.data.error) || "Wi-Fi connection failed");
+            }
+          },
+          secondaryLabel: "Cancel",
+          onSecondary: () => {
+            state.wifiPromptSsid = null;
+            state.wifiPwDraft = "";
+            renderHub();
+          },
+        });
+      }
+
+      const nets = Array.isArray(net.networks) ? net.networks : [];
+      if (nets.length) {
+        nets.forEach((w, i) => {
+          cards.push({
+            sectionHeader: i === 0 ? "Available Wireless Networks" : undefined,
+            label: w.ssid,
+            desc: `Signal ${w.signal}% · ${w.security || "Open"}${w.connected ? " · Connected" : ""}`,
+            action: true,
+            getActionLabel: () => (w.connected ? "Disconnect" : "Connect"),
+            run: async () => {
+              if (w.connected) {
+                const r = await apiPost("/api/desktop/network/wifi-disconnect", {});
+                if (r.ok) {
+                  state.network = r.data;
+                  await refreshSession();
+                  renderHub();
+                  state.hooks.toast("Disconnected from Wi-Fi");
+                }
+                return;
+              }
+              if (!w.saved) {
+                state.wifiPromptSsid = w.ssid;
+                state.wifiPwDraft = "";
+                renderHub();
+                setTimeout(() => $("#de-wifi-pw")?.focus(), 40);
+                return;
+              }
+              const r = await apiPost("/api/desktop/network/wifi-connect", { ssid: w.ssid });
+              if (r.ok) {
+                state.network = r.data;
+                await refreshSession();
+                refreshNotifications();
+                renderHub();
+                state.hooks.toast(`Connected to ${w.ssid}`);
+              } else {
+                state.hooks.toast((r.data && r.data.error) || "Wi-Fi connection failed");
+              }
+            },
+          });
+        });
+      } else {
+        cards.push({
+          sectionHeader: "Available Wireless Networks",
+          label: "No Wi-Fi Networks Found",
+          desc: net.wifiEnabled ? "Press Rescan Networks above to search again" : "Turn Wi-Fi Radio On to scan nearby networks",
+          readonly: true,
+          getReadonlyLabel: () => "Empty",
+        });
+      }
+      return cards;
+    }
+
+    if (tab === "bluetooth") {
+      const bt = state.bluetooth || { powered: true, scanning: false, devices: [] };
+      const cards = [
+        {
+          sectionHeader: "Bluetooth Adapter",
+          label: "Bluetooth Radio",
+          desc: "Power wireless controller, audio, and keyboard adapter via BlueZ",
+          getOptions: () => [{ value: false, label: "Off" }, { value: true, label: "On" }],
+          getIndex: () => (bt.powered ? 1 : 0),
+          setIndex: async (idx) => {
+            const r = await apiPost("/api/desktop/bluetooth/action", { action: "power", enabled: idx === 1 });
+            if (r.ok) {
+              state.bluetooth = r.data;
+              await refreshSession();
+              renderHub();
+            }
+          },
+        },
+        {
+          label: "Scan for Devices",
+          desc: "Discover nearby gamepads, headsets, and keyboards in pairing mode",
+          action: true,
+          getActionLabel: () => (bt.scanning ? "Scanning…" : "Scan"),
+          run: async () => {
+            const r = await apiPost("/api/desktop/bluetooth/action", { action: "scan" });
+            if (r.ok) {
+              state.bluetooth = r.data;
+              renderHub();
+              state.hooks.toast("Scanning for nearby Bluetooth devices…");
+            }
+          },
+        },
+      ];
+
+      const devs = Array.isArray(bt.devices) ? bt.devices : [];
+      if (devs.length) {
+        devs.forEach((dev, i) => {
+          const desc = `${dev.kind || "device"} · ${dev.mac}${dev.battery != null ? ` · Battery ${dev.battery}%` : ""}${dev.connected ? " · Connected" : (dev.paired ? " · Paired" : " · Available")}`;
+          const btns = [];
+          if (dev.connected) {
+            btns.push({ id: "disconnect", label: "Disconnect", checked: true });
+          } else {
+            btns.push({ id: dev.paired ? "connect" : "pair", label: dev.paired ? "Connect" : "Pair & Connect", checked: false });
+          }
+          if (dev.paired) {
+            btns.push({ id: "forget", label: "Forget", checked: false, danger: true });
+          }
+          cards.push({
+            sectionHeader: i === 0 ? "Controllers, Audio & Peripherals" : undefined,
+            label: dev.name,
+            desc,
+            multiToggle: true,
+            items: btns,
+            onSelect: async (act) => {
+              const r = await apiPost("/api/desktop/bluetooth/action", { action: act, mac: dev.mac });
+              if (r.ok) {
+                state.bluetooth = r.data;
+                await refreshSession();
+                refreshNotifications();
+                renderHub();
+                if (r.data.message) state.hooks.toast(r.data.message);
+              }
+            },
+          });
+        });
+      } else {
+        cards.push({
+          sectionHeader: "Controllers, Audio & Peripherals",
+          label: "No Bluetooth Devices Found",
+          desc: "Put your controller in pairing mode and run Scan for Devices",
+          readonly: true,
+          getReadonlyLabel: () => "Empty",
+        });
+      }
+      return cards;
+    }
+
+    if (tab === "audio") {
+      const au = state.audio || { defaultSink: "", defaultSource: "", sinks: [], sources: [] };
+      const cards = [];
+      const sinks = Array.isArray(au.sinks) ? au.sinks : [];
+      if (sinks.length) {
+        sinks.forEach((s, i) => {
+          const active = s.id === au.defaultSink;
+          cards.push({
+            sectionHeader: i === 0 ? "Audio Output Device (PipeWire / PulseAudio)" : undefined,
+            label: s.name,
+            desc: `${active ? "Active Output" : "Available"} · ${Number(s.volume || 75)}%`,
+            action: true,
+            getActionLabel: () => (active ? "Selected ✓" : "Use Output"),
+            run: async () => {
+              const r = await apiPost("/api/desktop/audio-devices", { defaultSink: s.id });
+              if (r.ok) {
+                state.audio = r.data;
+                refreshNotifications();
+                renderHub();
+                state.hooks.toast("Default audio output switched");
+              }
+            },
+          });
+        });
+      } else {
+        cards.push({
+          sectionHeader: "Audio Output Device (PipeWire / PulseAudio)",
+          label: "No Audio Outputs Detected",
+          desc: "Check PipeWire / PulseAudio audio services",
+          readonly: true,
+          getReadonlyLabel: () => "None",
+        });
+      }
+
+      const sources = Array.isArray(au.sources) ? au.sources : [];
+      if (sources.length) {
+        sources.forEach((s, i) => {
+          const active = s.id === au.defaultSource;
+          cards.push({
+            sectionHeader: i === 0 ? "Microphone Input Device" : undefined,
+            label: s.name,
+            desc: active ? "Active Microphone" : "Available",
+            action: true,
+            getActionLabel: () => (active ? "Selected ✓" : "Use Input"),
+            run: async () => {
+              const r = await apiPost("/api/desktop/audio-devices", { defaultSource: s.id });
+              if (r.ok) {
+                state.audio = r.data;
+                renderHub();
+                state.hooks.toast("Default microphone switched");
+              }
+            },
+          });
+        });
+      } else {
+        cards.push({
+          sectionHeader: "Microphone Input Device",
+          label: "No Microphone Inputs Detected",
+          desc: "Connect a headset or USB mic to configure input devices",
+          readonly: true,
+          getReadonlyLabel: () => "None",
+        });
+      }
+      return cards;
+    }
+
+    if (tab === "storage") {
+      const drives = state.storage || [];
+      if (!drives.length) {
+        return [{
+          sectionHeader: "Mounted Drives & Removable Media",
+          label: "No Storage Volumes Detected",
+          desc: "Plug in a USB drive or microSD card and refresh",
+          readonly: true,
+          getReadonlyLabel: () => "Empty",
+        }];
+      }
+      return drives.map((dr, i) => {
+        const pct = Math.min(100, Math.round((Number(dr.usedGb || 0) / Math.max(1, Number(dr.totalGb || 1))) * 100));
+        const freeGb = Math.max(0, Number(dr.totalGb || 0) - Number(dr.usedGb || 0));
+        const btns = [];
+        if (dr.mounted) btns.push({ id: "browse", label: "Browse Files", checked: true });
+        if (dr.removable) btns.push({ id: dr.mounted ? "eject" : "mount", label: dr.mounted ? "Safe Eject" : "Mount", checked: false });
+        const desc = `${dr.device} · ${dr.fs} · ${dr.mountpoint} — ${dr.usedGb} GB / ${dr.totalGb} GB (${pct}%) · ${freeGb} GB free`;
+        if (btns.length) {
+          return {
+            sectionHeader: i === 0 ? "Mounted Drives & Removable Media" : undefined,
+            label: dr.label,
+            desc,
+            progressPct: pct,
+            multiToggle: true,
+            items: btns,
+            onSelect: async (act) => {
+              if (act === "browse") {
+                close();
+                if (typeof state.hooks.openFileBrowser === "function") {
+                  state.hooks.openFileBrowser(dr.mountpoint);
+                }
+                return;
+              }
+              const r = await apiPost("/api/desktop/storage/action", { id: dr.id, action: act });
+              if (r.ok) {
+                state.storage = r.data.drives || [];
+                refreshNotifications();
+                renderHub();
+                if (r.data.message) state.hooks.toast(r.data.message);
+              }
+            },
+          };
+        }
+        return {
+          sectionHeader: i === 0 ? "Mounted Drives & Removable Media" : undefined,
+          label: dr.label,
+          desc,
+          progressPct: pct,
+          readonly: true,
+          getReadonlyLabel: () => `${freeGb} GB free`,
+        };
+      });
+    }
+
+    // power
+    const s = state.session || {};
+    const curProf = s.powerProfile || "balanced";
+    const sleepMin = Number(s.autoSleepMinutes ?? 30);
+    const profOpts = [
+      { id: "power-saver", label: "Power Saver", checked: curProf === "power-saver" },
+      { id: "balanced", label: "Balanced", checked: curProf === "balanced" },
+      { id: "performance", label: "Performance", checked: curProf === "performance" },
+    ];
+    const sleepOpts = [
+      { value: 0, label: "Never" },
+      { value: 15, label: "15 minutes" },
+      { value: 30, label: "30 minutes" },
+      { value: 60, label: "1 hour" },
+      { value: 120, label: "2 hours" },
+    ];
+    return [
+      {
+        sectionHeader: "Linux Power Profile",
+        label: "Performance Mode",
+        desc: "Switch CPU & GPU TDP policy via powerprofilesctl",
+        multiToggle: true,
+        items: profOpts,
+        onSelect: async (prof) => {
+          const r = await apiPost("/api/desktop/power-profile", { profile: prof });
+          if (r.ok) {
+            if (state.session) state.session.powerProfile = r.data.profile;
+            refreshNotifications();
+            renderHub();
+            state.hooks.toast("Power profile: " + r.data.profile);
+          }
+        },
+      },
+      {
+        sectionHeader: "Sleep & Lock Screen Security",
+        label: "Auto-Suspend on Idle",
+        desc: "Put PC to sleep when no controller or keyboard input is detected",
+        getOptions: () => sleepOpts,
+        getIndex: () => Math.max(0, sleepOpts.findIndex((o) => o.value === sleepMin)),
+        setIndex: async (idx) => {
+          const r = await apiPost("/api/desktop/session-config", { autoSleepMinutes: sleepOpts[idx].value });
+          if (r.ok) {
+            await refreshSession();
+            state.hooks.toast("Auto-sleep updated");
+          }
+        },
+      },
+      {
+        label: "Lock Screen PIN",
+        desc: s.hasLockPin
+          ? "PIN protection is active on Lock Screen"
+          : "Optional — leave blank for instant one-click / A-button unlock",
+        input: true,
+        inputId: "de-pin-input",
+        inputType: "password",
+        maxLength: 12,
+        placeholder: s.hasLockPin ? "New PIN or blank to clear" : "Set optional PIN…",
+        value: state.pinDraft,
+        actionLabel: "Save PIN",
+        onChange: (val) => { state.pinDraft = val; },
+        onSubmit: async (pin) => {
+          const r = await apiPost("/api/desktop/session-config", { lockPin: pin });
+          if (r.ok) {
+            state.pinDraft = "";
+            await refreshSession();
+            renderHub();
+            state.hooks.toast(pin ? "Lock Screen PIN saved" : "Lock Screen PIN cleared");
+          }
+        },
+      },
+      {
+        label: "Lock Screen Now",
+        desc: "Engage the BuildSlateDE Lock Screen immediately (Ctrl+Alt+L)",
+        action: true,
+        getActionLabel: () => "Lock Now",
+        run: () => {
+          close();
+          lock();
+        },
+      },
+      {
+        label: "Open Power & Session Menu",
+        desc: "Restart shell, log out, switch desktop, suspend, reboot, or shut down",
+        action: true,
+        getActionLabel: () => "Open Menu",
+        run: () => {
+          close();
+          if (typeof state.hooks.openPower === "function") state.hooks.openPower();
+        },
+      },
+    ];
+  }
+
+  /* ---------- Settings 2 Identical Render & Focus Helpers ---------- */
+  function syncHubFootFocus() {
+    $("#de-hub-refresh-btn")?.classList.toggle("focus", state.hubPane === "nav-foot" && state.hubFootIdx === 0);
+    $("#de-hub-close-btn")?.classList.toggle("focus", state.hubPane === "nav-foot" && state.hubFootIdx === 1);
+  }
+
+  function renderHubSidebar() {
+    const nav = $("#de-hub-nav");
+    if (!nav) return;
+    nav.innerHTML = "";
+    DE_TABS.forEach((t, idx) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "s2-nav-btn"
+        + (idx === state.hubCatIdx ? " active" : "")
+        + (state.hubPane === "nav" && idx === state.hubCatIdx ? " focus" : "");
+      b.setAttribute("role", "tab");
+      b.setAttribute("aria-selected", String(idx === state.hubCatIdx));
+      b.textContent = t.label;
+      b.addEventListener("click", () => {
+        state.hubCatIdx = idx;
+        state.hubCardIdx = 0;
+        state.hubMultiIdx = 0;
+        state.hubEditing = false;
+        state.hubPane = "cards";
+        state.wifiPromptSsid = null;
+        renderHub();
+        refreshActiveHubTab();
+      });
+      nav.appendChild(b);
+    });
+    syncHubFootFocus();
+  }
+
+  function renderHubHeader() {
+    const meta = DE_TABS[state.hubCatIdx] || DE_TABS[0];
+    const tEl = $("#de-hub-cat-title");
+    const sEl = $("#de-hub-cat-sub");
+    if (tEl) tEl.textContent = meta.label;
+    if (sEl) sEl.textContent = meta.desc;
+    const badge = $("#de-hub-version-badge");
+    if (badge) badge.textContent = "v" + currentVersion();
+    const hint = $("#de-hub-nav-hint");
+    if (hint) {
+      hint.textContent = state.hubEditing
+        ? "Left/Right: Change value · A / B: Done editing"
+        : "A: Edit / Select · Left: Categories · LB/RB: Tab · B: Close";
+    }
+  }
+
+  function stepHubOption(card, delta, wrap = false) {
+    if (!card || typeof card.getOptions !== "function") return false;
+    const opts = card.getOptions();
+    if (!opts.length) return false;
+    const cur = Math.max(0, Math.min(opts.length - 1, card.getIndex()));
+    const next = wrap
+      ? (cur + delta + opts.length) % opts.length
+      : Math.max(0, Math.min(opts.length - 1, cur + delta));
+    if (next === cur) return false;
+    card.setIndex(next);
+    state.hooks.playSfx("move");
+    return true;
+  }
+
+  function updateFocusedHubCardDom(idx, card) {
+    const box = $("#de-hub-body");
+    if (!box || !card || typeof card.getOptions !== "function") {
+      renderHub();
+      return;
+    }
+    const cards = box.querySelectorAll(".s2-card");
+    const c = cards[idx];
+    if (!c) { renderHub(); return; }
+    const opts = card.getOptions();
+    const curIdx = Math.max(0, Math.min(opts.length - 1, card.getIndex()));
+    const canLeft = curIdx > 0;
+    const canRight = curIdx < opts.length - 1;
+    const valEl = c.querySelector(".srow-val");
+    const leftBtn = c.querySelector(".srow-arrow.left");
+    const rightBtn = c.querySelector(".srow-arrow.right");
+    if (valEl) valEl.textContent = (opts[curIdx] && opts[curIdx].label) || "";
+    if (leftBtn) {
+      leftBtn.classList.toggle("disabled", !canLeft);
+      leftBtn.disabled = !canLeft;
+    }
+    if (rightBtn) {
+      rightBtn.classList.toggle("disabled", !canRight);
+      rightBtn.disabled = !canRight;
+    }
+  }
+
+  function updateHubFocusOnly() {
+    const navBtns = document.querySelectorAll("#de-hub-nav .s2-nav-btn");
+    navBtns.forEach((b, idx) => {
+      b.classList.toggle("active", idx === state.hubCatIdx);
+      b.classList.toggle("focus", state.hubPane === "nav" && idx === state.hubCatIdx);
+    });
+    syncHubFootFocus();
+    renderHubHeader();
+    const cards = document.querySelectorAll("#de-hub-body .s2-card");
+    cards.forEach((c, idx) => {
+      const on = state.hubPane === "cards" && idx === state.hubCardIdx;
+      c.classList.toggle("focus", on);
+      c.classList.toggle("editing", on && state.hubEditing);
+      c.setAttribute("aria-selected", String(on));
+      if (on) c.scrollIntoView({ block: "nearest", behavior: "auto" });
+    });
+  }
+
+  function findHubMultiRowNeighbor(cardEl, curIdx, dir) {
+    if (!cardEl) return null;
+    const btns = Array.from(cardEl.querySelectorAll(".s2-multi-btn"));
+    if (btns.length < 2) return null;
+    const rects = btns.map((b) => b.getBoundingClientRect());
+    const cur = rects[curIdx];
+    if (!cur) return null;
+    const curCy = cur.top + cur.height / 2;
+    const curCx = cur.left + cur.width / 2;
+    const cands = [];
+    for (let i = 0; i < rects.length; i++) {
+      if (i === curIdx) continue;
+      const r = rects[i];
+      const cy = r.top + r.height / 2;
+      const cx = r.left + r.width / 2;
+      const dy = cy - curCy;
+      if (dir === "up" && dy >= -8) continue;
+      if (dir === "down" && dy <= 8) continue;
+      cands.push({ idx: i, ady: Math.abs(dy), dx: Math.abs(cx - curCx) });
+    }
+    if (!cands.length) return null;
+    cands.sort((a, b) => a.ady - b.ady);
+    const band = cands.filter((c) => c.ady <= cands[0].ady + 14);
+    band.sort((a, b) => a.dx - b.dx);
+    return band[0].idx;
+  }
+
+  function renderHubBody() {
+    const cardsBox = $("#de-hub-body");
+    if (!cardsBox) return;
+    const list = getHubCards();
+    state.hubCards = list;
+    if (state.hubCardIdx >= list.length) state.hubCardIdx = Math.max(0, list.length - 1);
+
+    cardsBox.innerHTML = "";
+    list.forEach((s, k) => {
+      if (s.sectionHeader) {
+        const hdr = document.createElement("div");
+        hdr.className = "settings-group-title s2-group-title";
+        hdr.textContent = s.sectionHeader;
+        cardsBox.appendChild(hdr);
+      }
+      const focused = state.hubPane === "cards" && k === state.hubCardIdx;
+      const editingThis = focused && state.hubEditing;
+      const card = document.createElement("div");
+      card.className = "s2-card" + (focused ? " focus" : "") + (editingThis ? " editing" : "");
+      card.setAttribute("role", "option");
+      card.setAttribute("aria-selected", String(focused));
+
+      const info = document.createElement("div");
+      info.className = "s2-card-info";
+      const lbl = document.createElement("div");
+      lbl.className = "s2-card-label";
+      lbl.textContent = s.label;
+      info.appendChild(lbl);
+      if (s.desc) {
+        const desc = document.createElement("div");
+        desc.className = "s2-card-desc";
+        desc.textContent = s.desc;
+        info.appendChild(desc);
+      }
+      if (typeof s.progressPct === "number") {
+        const bar = document.createElement("div");
+        bar.className = "de-drive-bar s2-card-progress";
+        bar.innerHTML = `<div class="de-drive-fill" style="width:${Math.max(0, Math.min(100, s.progressPct))}%"></div>`;
+        info.appendChild(bar);
+      }
+      card.appendChild(info);
+
+      if (s.multiToggle && Array.isArray(s.items) && s.items.length) {
+        card.classList.add("s2-card-multi");
+        const group = document.createElement("div");
+        group.className = "s2-multi-group";
+        s.items.forEach((item, mIdx) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "s2-multi-btn"
+            + (item.checked ? " checked" : "")
+            + (item.danger ? " danger" : "")
+            + (editingThis && mIdx === state.hubMultiIdx ? " subfocus" : "");
+          btn.innerHTML = item.checked
+            ? `<span class="srow-check">✓</span><span>${escHtml(item.label)}</span>`
+            : `<span>${escHtml(item.label)}</span>`;
+          btn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            state.hubPane = "cards";
+            state.hubCardIdx = k;
+            state.hubMultiIdx = mIdx;
+            s.onSelect(item.id);
+          });
+          group.appendChild(btn);
+        });
+        card.appendChild(group);
+        card.addEventListener("click", () => {
+          state.hubPane = "cards";
+          state.hubCardIdx = k;
+          state.hubEditing = true;
+          state.hubMultiIdx = Math.max(0, Math.min(s.items.length - 1, state.hubMultiIdx));
+          renderHub();
+        });
+      } else if (typeof s.getOptions === "function") {
+        const opts = s.getOptions();
+        const curIdx = Math.max(0, Math.min(opts.length - 1, s.getIndex()));
+        const canLeft = curIdx > 0;
+        const canRight = curIdx < opts.length - 1;
+
+        const ctrl = document.createElement("div");
+        ctrl.className = "srow-ctrl";
+
+        const leftBtn = document.createElement("button");
+        leftBtn.type = "button";
+        leftBtn.className = "srow-arrow left" + (canLeft ? "" : " disabled");
+        leftBtn.disabled = !canLeft;
+        leftBtn.setAttribute("aria-label", `Previous option for ${s.label}`);
+        leftBtn.innerHTML = ARROW_LEFT_SVG;
+        leftBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          state.hubPane = "cards";
+          state.hubCardIdx = k;
+          if (stepHubOption(s, -1, false)) {
+            updateFocusedHubCardDom(k, s);
+          }
+        });
+
+        const valEl = document.createElement("span");
+        valEl.className = "srow-val";
+        valEl.textContent = (opts[curIdx] && opts[curIdx].label) || "";
+
+        const rightBtn = document.createElement("button");
+        rightBtn.type = "button";
+        rightBtn.className = "srow-arrow right" + (canRight ? "" : " disabled");
+        rightBtn.disabled = !canRight;
+        rightBtn.setAttribute("aria-label", `Next option for ${s.label}`);
+        rightBtn.innerHTML = ARROW_RIGHT_SVG;
+        rightBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          state.hubPane = "cards";
+          state.hubCardIdx = k;
+          if (stepHubOption(s, 1, false)) {
+            updateFocusedHubCardDom(k, s);
+          }
+        });
+
+        ctrl.append(leftBtn, valEl, rightBtn);
+        card.appendChild(ctrl);
+
+        card.addEventListener("click", () => {
+          state.hubPane = "cards";
+          state.hubCardIdx = k;
+          stepHubOption(s, 1, true);
+          renderHub();
+        });
+      } else if (s.input) {
+        const wrap = document.createElement("div");
+        wrap.className = "s2-input-ctrl";
+        const inp = document.createElement("input");
+        inp.type = s.inputType || "text";
+        if (s.inputId) inp.id = s.inputId;
+        if (s.maxLength) inp.maxLength = s.maxLength;
+        inp.className = "de-text-input";
+        inp.placeholder = s.placeholder || "";
+        inp.value = s.value || "";
+        inp.setAttribute("aria-label", s.label);
+        inp.addEventListener("click", (ev) => ev.stopPropagation());
+        inp.addEventListener("input", () => {
+          if (typeof s.onChange === "function") s.onChange(inp.value);
+        });
+        inp.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter") {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (typeof s.onSubmit === "function") s.onSubmit(inp.value);
+          }
+        });
+        const submitBtn = document.createElement("button");
+        submitBtn.type = "button";
+        submitBtn.className = "ed-mini primary";
+        submitBtn.textContent = s.actionLabel || "Apply";
+        submitBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          state.hubPane = "cards";
+          state.hubCardIdx = k;
+          if (typeof s.onSubmit === "function") s.onSubmit(inp.value);
+        });
+        wrap.append(inp, submitBtn);
+        if (s.secondaryLabel && typeof s.onSecondary === "function") {
+          const secBtn = document.createElement("button");
+          secBtn.type = "button";
+          secBtn.className = "ed-mini";
+          secBtn.textContent = s.secondaryLabel;
+          secBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            s.onSecondary();
+          });
+          wrap.appendChild(secBtn);
+        }
+        card.appendChild(wrap);
+        card.addEventListener("click", () => {
+          state.hubPane = "cards";
+          state.hubCardIdx = k;
+          inp.focus();
+          updateHubFocusOnly();
+        });
+      } else if (s.action) {
+        const act = document.createElement("span");
+        act.className = "srow-act";
+        act.innerHTML = `<span>${escHtml(s.getActionLabel ? s.getActionLabel() : "Open")}</span>${ARROW_RIGHT_SVG}`;
+        card.appendChild(act);
+        card.addEventListener("click", () => {
+          state.hubPane = "cards";
+          state.hubCardIdx = k;
+          state.hubEditing = false;
+          if (typeof s.run === "function") s.run();
+          updateHubFocusOnly();
+        });
+      } else {
+        const ro = document.createElement("span");
+        ro.className = "srow-readonly tabular";
+        ro.textContent = s.getReadonlyLabel ? s.getReadonlyLabel() : "";
+        card.appendChild(ro);
+        card.addEventListener("click", () => {
+          state.hubPane = "cards";
+          state.hubCardIdx = k;
+          state.hubEditing = false;
+          updateHubFocusOnly();
+        });
+      }
+
+      cardsBox.appendChild(card);
+    });
+
+    const focusCard = cardsBox.querySelector(".s2-card.focus");
+    if (focusCard) focusCard.scrollIntoView({ block: "nearest", behavior: "auto" });
+  }
+
+  function renderHub() {
+    if (!state.hubOpen) return;
     renderHubSidebar();
     renderHubHeader();
     renderHubBody();
+  }
+
+  function open(tabId) {
+    const modal = $("#de-hub-modal");
+    if (!modal) return;
+    if (tabId) {
+      const idx = DE_TABS.findIndex((t) => t.id === tabId);
+      if (idx >= 0) state.hubCatIdx = idx;
+    }
+    state.hubPane = tabId && tabId !== "session" ? "cards" : "nav";
+    state.hubCardIdx = 0;
+    state.hubMultiIdx = 0;
+    state.hubFootIdx = 0;
+    state.hubEditing = false;
+    state.wifiPromptSsid = null;
+    state.hubOpen = true;
+    modal.classList.remove("hidden");
+    renderHub();
     refreshActiveHubTab();
     state.hooks.onOverlayChange("de-hub", true);
   }
@@ -295,750 +1513,15 @@
   function close() {
     const modal = $("#de-hub-modal");
     if (!modal) return;
+    stopUpdatePoller();
     state.hubOpen = false;
+    state.hubEditing = false;
     state.wifiPromptSsid = null;
     modal.classList.add("hidden");
+    if (document.activeElement && modal.contains(document.activeElement) && typeof document.activeElement.blur === "function") {
+      document.activeElement.blur();
+    }
     state.hooks.onOverlayChange("de-hub", false);
-  }
-
-  function renderHubSidebar() {
-    const nav = $("#de-hub-nav");
-    if (!nav) return;
-    nav.innerHTML = DE_TABS.map((t) => `
-      <button type="button" class="s2-nav-btn ${t.id === state.hubTab ? "active" : ""}" data-de-tab="${t.id}" role="tab" aria-selected="${t.id === state.hubTab}">
-        <span>${escHtml(t.label)}</span>
-      </button>
-    `).join("");
-    nav.querySelectorAll("[data-de-tab]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.hubTab = btn.dataset.deTab;
-        state.wifiPromptSsid = null;
-        renderHubSidebar();
-        renderHubHeader();
-        refreshActiveHubTab();
-      });
-    });
-  }
-
-  function renderHubHeader() {
-    const meta = DE_TABS.find((t) => t.id === state.hubTab) || DE_TABS[0];
-    const tEl = $("#de-hub-cat-title");
-    const sEl = $("#de-hub-cat-sub");
-    if (tEl) tEl.textContent = meta.label;
-    if (sEl) sEl.textContent = meta.desc;
-    const badge = $("#de-hub-version-badge");
-    const ver = (state.session && state.session.version) || (window.LIBRARY && window.LIBRARY.version) || "0.7.7";
-    if (badge) badge.textContent = "v" + String(ver).replace(/^v/i, "");
-  }
-
-  function renderHubBody() {
-    const body = $("#de-hub-body");
-    if (!body) return;
-    if (state.hubTab === "session") renderSessionPane(body);
-    else if (state.hubTab === "displays") renderDisplaysPane(body);
-    else if (state.hubTab === "network") renderNetworkPane(body);
-    else if (state.hubTab === "bluetooth") renderBluetoothPane(body);
-    else if (state.hubTab === "audio") renderAudioPane(body);
-    else if (state.hubTab === "storage") renderStoragePane(body);
-    else if (state.hubTab === "power") renderPowerPane(body);
-  }
-
-  function renderSessionPane(body) {
-    const s = state.session || {
-      version: "0.7.7",
-      isDesktopSession: true,
-      sessionType: "wayland",
-      compositor: "labwc",
-      preferredCompositor: "auto",
-      shellBackend: "webkitgtk",
-      preferredShell: "auto",
-      deInstalled: true,
-      autologinEnabled: false,
-      hostname: "couch-linux",
-      username: "deck",
-      distro: "Linux",
-      kernel: "Linux",
-      uptimeSec: 0,
-      cpu: "Detecting…",
-      gpu: "Detecting…",
-      ramTotalGb: 16,
-      availableSessions: [],
-    };
-    const ver = String(s.version || (window.LIBRARY && window.LIBRARY.version) || "0.7.7").replace(/^v/i, "");
-    const otherSessions = (s.availableSessions || []).filter((x) => !x.active);
-
-    body.innerHTML = `
-      <div class="de-section">
-        <div class="de-kv-grid">
-          <div class="de-kv-card">
-            <span class="de-kv-label">Session Mode</span>
-            <strong class="de-kv-val">${s.isDesktopSession ? "Native Linux DE" : "App Window Mode"}</strong>
-            <small class="de-kv-sub">${escHtml((s.sessionType || "wayland").toUpperCase())} · ${escHtml(s.compositor || "labwc")} · ${escHtml(s.shellBackend || "webkitgtk")}</small>
-          </div>
-          <div class="de-kv-card">
-            <span class="de-kv-label">Operating System</span>
-            <strong class="de-kv-val">${escHtml(s.distro || "Linux")}</strong>
-            <small class="de-kv-sub tabular">${escHtml(s.kernel || "")} · Up ${escHtml(formatUptime(s.uptimeSec))}</small>
-          </div>
-          <div class="de-kv-card">
-            <span class="de-kv-label">Hardware</span>
-            <strong class="de-kv-val">${escHtml(s.cpu || "CPU")}</strong>
-            <small class="de-kv-sub tabular">${escHtml(s.gpu || "GPU")} · ${Number(s.ramTotalGb || 16)} GB RAM</small>
-          </div>
-          <div class="de-kv-card">
-            <span class="de-kv-label">Login Session</span>
-            <strong class="de-kv-val">${escHtml(s.username || "user")}@${escHtml(s.hostname || "linux")}</strong>
-            <small class="de-kv-sub">${s.deInstalled ? "Registered in SDDM / GDM" : "Not yet registered system-wide"}</small>
-          </div>
-        </div>
-      </div>
-
-      <div class="de-section" style="border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); background: rgba(110, 231, 255, 0.04);">
-        <h4>System Update (LocalEClown/BuildSlateOS-DE)</h4>
-        <p class="de-help">Check for updates and pull the latest releases directly from the GitHub repository <code>LocalEClown/BuildSlateOS-DE</code>.</p>
-        <div id="de-update-status-box" class="de-kv-sub" style="margin-bottom: 12px; padding: 8px; background: rgba(255,255,255,0.04); border-radius: 6px;">
-          Current Version: <strong>v${escHtml(ver)}</strong> — Click below to check for updates from GitHub.
-        </div>
-        <div class="de-btn-row">
-          <button type="button" id="de-check-update" class="ed-btn primary">Check GitHub Updates</button>
-          <button type="button" id="de-apply-update" class="ed-btn" style="display:none;">Apply Latest Update</button>
-        </div>
-      </div>
-
-      <div class="de-section">
-        <h4>Compositor &amp; Native Shell Host</h4>
-        <div class="de-row">
-          <div>
-            <strong>Wayland / X11 Compositor</strong>
-            <small>Select labwc for full multi-window desktop or gamescope for console HDR/FSR mode</small>
-          </div>
-          <select id="de-compositor-select" class="gd-size-select" aria-label="Preferred Wayland or X11 compositor">
-            ${["auto", "kwin_wayland", "labwc", "gamescope", "cage", "openbox"].map((c) => `<option value="${c}" ${s.preferredCompositor === c ? "selected" : ""}>${c === "auto" ? "Auto (kwin_wayland -> labwc)" : c}</option>`).join("")}
-          </select>
-        </div>
-        <div class="de-row">
-          <div>
-            <strong>Desktop Shell Renderer</strong>
-            <small>Native WebKitGTK / Qt6 borderless host removes external browser chrome</small>
-          </div>
-          <select id="de-shell-select" class="gd-size-select" aria-label="Desktop shell renderer">
-            ${[
-              { v: "auto", l: "Auto (WebKitGTK -> Chromium)" },
-              { v: "webkitgtk", l: "Native WebKitGTK (GTK)" },
-              { v: "qtwebengine", l: "Native Qt6 WebEngine" },
-              { v: "chromium", l: "Chromium Kiosk" },
-              { v: "firefox", l: "Firefox Kiosk" },
-            ].map((o) => `<option value="${o.v}" ${s.preferredShell === o.v ? "selected" : ""}>${o.l}</option>`).join("")}
-          </select>
-        </div>
-        <div class="de-row">
-          <div>
-            <strong>Boot Directly into BuildSlateDE (SDDM Auto-Login)</strong>
-            <small>Skip display manager login prompt on boot and launch BuildSlateDE automatically</small>
-          </div>
-          <button type="button" id="de-autologin-toggle" class="ed-mini ${s.autologinEnabled ? "primary" : ""}">${s.autologinEnabled ? "Enabled" : "Disabled"}</button>
-        </div>
-      </div>
-
-      <div class="de-section">
-        <h4>Install as Native Linux Desktop Environment</h4>
-        <p class="de-help">Download the v${escHtml(ver)} Linux package, extract it, and run <code>sudo ./install-de.sh</code> (or double-click <strong>Install Desktop Environment</strong>) to register <strong>BuildSlateDE (Wayland)</strong> and <strong>BuildSlateDE (X11 Fallback)</strong> on your SDDM, GDM, or LightDM login screen.</p>
-        <div class="de-btn-row">
-          <button type="button" id="de-download-pkg" class="ed-btn primary">Download BuildSlateDE v${escHtml(ver)} (.tar.gz)</button>
-          <button type="button" id="de-copy-cmd" class="ed-btn">Copy Install Command</button>
-          <button type="button" id="de-test-notif" class="ed-btn">Send Test Notification</button>
-        </div>
-      </div>
-
-      ${otherSessions.length ? `
-      <div class="de-section">
-        <h4>Switch Desktop Session</h4>
-        <p class="de-help">Switch cleanly to another installed Linux desktop environment via your display manager.</p>
-        <div class="de-btn-row">
-          ${otherSessions.map((osess) => `<button type="button" class="ed-btn" data-switch-session="${escHtml(osess.id)}">Switch to ${escHtml(osess.name)}</button>`).join("")}
-        </div>
-      </div>` : ""}
-    `;
-
-    $("#de-compositor-select")?.addEventListener("change", async (e) => {
-      const r = await apiPost("/api/desktop/session-config", { preferredCompositor: e.target.value });
-      if (r.ok) {
-        await refreshSession();
-        renderHubBody();
-        state.hooks.toast("Compositor set to " + e.target.value);
-      }
-    });
-    $("#de-shell-select")?.addEventListener("change", async (e) => {
-      const r = await apiPost("/api/desktop/session-config", { preferredShell: e.target.value });
-      if (r.ok) {
-        await refreshSession();
-        renderHubBody();
-        state.hooks.toast("Shell renderer set to " + e.target.value);
-      }
-    });
-    $("#de-autologin-toggle")?.addEventListener("click", async () => {
-      const next = !(state.session && state.session.autologinEnabled);
-      const r = await apiPost("/api/desktop/session-config", { autologinEnabled: next });
-      if (r.ok) {
-        await refreshSession();
-        renderHubBody();
-        state.hooks.toast(next ? "SDDM Auto-Login enabled" : "SDDM Auto-Login disabled");
-      }
-    });
-    $("#de-check-update")?.addEventListener("click", async () => {
-      const box = $("#de-update-status-box");
-      if (box) box.textContent = "Checking LocalEClown/BuildSlateOS-DE releases on GitHub…";
-      const res = await apiGet("/api/desktop/update/check");
-      const curVer = res.currentVersion || ("v" + ver);
-      const latVer = res.latestVersion || ("v" + ver);
-      if (box) {
-        box.innerHTML = `Latest Release: <strong>${escHtml(latVer)}</strong> (Current: ${escHtml(curVer)})<br/><small>${escHtml(res.releaseName || ("BuildSlateDE " + latVer))}</small>`;
-      }
-      const applyBtn = $("#de-apply-update");
-      if (applyBtn) applyBtn.style.display = "inline-flex";
-      state.hooks.toast(`Checked updates: Latest is ${latVer}`);
-    });
-    $("#de-apply-update")?.addEventListener("click", async () => {
-      state.hooks.toast("Fetching update tarball from LocalEClown/BuildSlateOS-DE…");
-      const res = await apiPost("/api/desktop/update/apply", {});
-      if (res.ok) {
-        state.hooks.toast("Update ready! Run command in terminal.");
-        const box = $("#de-update-status-box");
-        if (box) box.innerHTML = `Update ready!<br/><code>${escHtml(res.data.instructions)}</code>`;
-      }
-    });
-    $("#de-download-pkg")?.addEventListener("click", () => {
-      const a = document.createElement("a");
-      a.href = "/api/download-linux-bundle";
-      a.download = `buildslate-de-v${ver}-linux.tar.gz`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      state.hooks.toast(`Downloading buildslate-de-v${ver}-linux.tar.gz…`);
-    });
-    $("#de-copy-cmd")?.addEventListener("click", async () => {
-      const cmd = `tar -xzf buildslate-de-v${ver}-linux.tar.gz && cd buildslate-de && sudo ./install-de.sh`;
-      try {
-        await navigator.clipboard.writeText(cmd);
-        state.hooks.toast("Copied install command to clipboard");
-      } catch (e) {
-        state.hooks.toast(cmd);
-      }
-    });
-    $("#de-test-notif")?.addEventListener("click", async () => {
-      const r = await apiPost("/api/desktop/notifications/test", {
-        title: "BuildSlateDE Notification Daemon Active",
-        body: "Desktop alerts from Steam, Bluetooth, USB drives, and Linux apps will appear here.",
-      });
-      if (r.ok) {
-        await refreshNotifications();
-        showNotifPopup("BuildSlateDE", r.data.notification.title, r.data.notification.body);
-      }
-    });
-    body.querySelectorAll("[data-switch-session]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const sid = btn.dataset.switchSession;
-        const r = await apiPost("/api/system/power", { action: "switch_session", session: sid, confirmed: true });
-        if (r.ok) state.hooks.toast(r.data.message || "Switching desktop session…");
-      });
-    });
-  }
-
-  function renderDisplaysPane(body) {
-    const d = state.displays || { displays: [], brightness: 80, nightLightEnabled: false, nightLightTemp: 4500 };
-    const list = Array.isArray(d.displays) ? d.displays : [];
-    const cur = list.find((x) => x.output === state.selectedDisplayOutput) || list[0];
-    if (cur) state.selectedDisplayOutput = cur.output;
-
-    body.innerHTML = `
-      <div class="de-section">
-        <h4>Connected Outputs</h4>
-        <div class="de-btn-row">
-          ${list.map((m) => `
-            <button type="button" class="ed-btn ${cur && m.output === cur.output ? "primary" : ""}" data-disp-out="${escHtml(m.output)}">
-              ${escHtml(m.name || m.output)} · <span class="tabular">${escHtml(m.resolution)} @ ${m.refreshHz}Hz</span>
-            </button>
-          `).join("")}
-        </div>
-      </div>
-
-      ${cur ? `
-      <div class="de-section">
-        <h4>Display Mode (${escHtml(cur.output)})</h4>
-        <div class="de-row">
-          <div><strong>Resolution</strong><small>Native Wayland / X11 mode</small></div>
-          <select id="de-disp-res" class="gd-size-select" aria-label="Display resolution">
-            ${(cur.modes || [cur.resolution]).map((m) => `<option value="${escHtml(m)}" ${m === cur.resolution ? "selected" : ""}>${escHtml(m)}</option>`).join("")}
-          </select>
-        </div>
-        <div class="de-row">
-          <div><strong>Refresh Rate</strong><small>Output frame cadence</small></div>
-          <select id="de-disp-hz" class="gd-size-select tabular" aria-label="Display refresh rate">
-            ${(cur.rates || [cur.refreshHz]).map((hz) => `<option value="${hz}" ${Number(hz) === Number(cur.refreshHz) ? "selected" : ""}>${hz} Hz</option>`).join("")}
-          </select>
-        </div>
-        <div class="de-row">
-          <div><strong>UI Scaling</strong><small>HiDPI / 4K living-room TV scale</small></div>
-          <select id="de-disp-scale" class="gd-size-select tabular" aria-label="Display UI scaling">
-            ${[1.0, 1.25, 1.5, 1.75, 2.0].map((sc) => `<option value="${sc}" ${Math.abs(Number(cur.scale) - sc) < 0.05 ? "selected" : ""}>${Math.round(sc * 100)}%</option>`).join("")}
-          </select>
-        </div>
-        <div class="de-row">
-          <div><strong>Adaptive Sync (VRR / FreeSync)</strong><small>Eliminates screen tearing in labwc &amp; gamescope</small></div>
-          <button type="button" id="de-disp-vrr" class="ed-mini ${cur.vrr ? "primary" : ""}">${cur.vrr ? "On" : "Off"}</button>
-        </div>
-        <div class="de-row">
-          <div><strong>HDR Output</strong><small>High Dynamic Range when supported by display &amp; gamescope</small></div>
-          <button type="button" id="de-disp-hdr" class="ed-mini ${cur.hdr ? "primary" : ""}">${cur.hdr ? "On" : "Off"}</button>
-        </div>
-      </div>` : ""}
-
-      <div class="de-section">
-        <h4>Brightness &amp; Night Light</h4>
-        <div class="de-row">
-          <div><strong>Display Brightness</strong><small>Controlled via Linux backlight / brightnessctl</small></div>
-          <div class="de-slider-wrap">
-            <input type="range" id="de-disp-bright" min="10" max="100" value="${Number(d.brightness ?? 80)}" aria-label="Display brightness">
-            <span id="de-disp-bright-val" class="tabular">${Number(d.brightness ?? 80)}%</span>
-          </div>
-        </div>
-        <div class="de-row">
-          <div><strong>Night Light</strong><small>Warm color temperature for late-night sessions (${Number(d.nightLightTemp || 4500)}K)</small></div>
-          <button type="button" id="de-disp-nl" class="ed-mini ${d.nightLightEnabled ? "primary" : ""}">${d.nightLightEnabled ? "On" : "Off"}</button>
-        </div>
-      </div>
-    `;
-
-    body.querySelectorAll("[data-disp-out]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.selectedDisplayOutput = btn.dataset.dispOut;
-        renderDisplaysPane(body);
-      });
-    });
-
-    const applyCurDisplay = async (patch) => {
-      if (!cur) return;
-      const payload = Object.assign({
-        output: cur.output,
-        resolution: cur.resolution,
-        refreshHz: cur.refreshHz,
-        scale: cur.scale,
-        vrr: cur.vrr,
-        hdr: cur.hdr,
-      }, patch);
-      const r = await apiPost("/api/desktop/displays", payload);
-      if (r.ok) {
-        state.displays = r.data;
-        renderDisplaysPane(body);
-        refreshNotifications();
-        state.hooks.toast(`Display ${cur.output} updated`);
-      }
-    };
-
-    $("#de-disp-res")?.addEventListener("change", (e) => applyCurDisplay({ resolution: e.target.value }));
-    $("#de-disp-hz")?.addEventListener("change", (e) => applyCurDisplay({ refreshHz: Number(e.target.value) }));
-    $("#de-disp-scale")?.addEventListener("change", (e) => applyCurDisplay({ scale: Number(e.target.value) }));
-    $("#de-disp-vrr")?.addEventListener("click", () => applyCurDisplay({ vrr: !cur.vrr }));
-    $("#de-disp-hdr")?.addEventListener("click", () => applyCurDisplay({ hdr: !cur.hdr }));
-    $("#de-disp-nl")?.addEventListener("click", async () => {
-      const r = await apiPost("/api/desktop/displays", { nightLightEnabled: !d.nightLightEnabled });
-      if (r.ok) {
-        state.displays = r.data;
-        renderDisplaysPane(body);
-      }
-    });
-    const bInput = $("#de-disp-bright");
-    bInput?.addEventListener("input", () => {
-      const lbl = $("#de-disp-bright-val");
-      if (lbl) lbl.textContent = bInput.value + "%";
-    });
-    bInput?.addEventListener("change", async () => {
-      const r = await apiPost("/api/desktop/displays", { brightness: Number(bInput.value) });
-      if (r.ok) state.displays = r.data;
-    });
-  }
-
-  function renderNetworkPane(body) {
-    const net = state.network || { wifiEnabled: true, ethernetConnected: false, ethernetName: "", activeSsid: "", ipAddress: "", networks: [] };
-    body.innerHTML = `
-      <div class="de-section">
-        <div class="de-kv-grid">
-          <div class="de-kv-card">
-            <span class="de-kv-label">Ethernet</span>
-            <strong class="de-kv-val">${net.ethernetConnected ? "Connected" : "Unplugged"}</strong>
-            <small class="de-kv-sub">${escHtml(net.ethernetName || "No wired link")}</small>
-          </div>
-          <div class="de-kv-card">
-            <span class="de-kv-label">Wi-Fi</span>
-            <strong class="de-kv-val">${net.wifiEnabled ? (net.activeSsid || "Not Connected") : "Disabled"}</strong>
-            <small class="de-kv-sub tabular">IP: ${escHtml(net.ipAddress || "—")}</small>
-          </div>
-        </div>
-        <div class="de-btn-row" style="margin-top: 12px;">
-          <button type="button" id="de-wifi-toggle" class="ed-btn ${net.wifiEnabled ? "primary" : ""}">Wi-Fi: ${net.wifiEnabled ? "On" : "Off"}</button>
-          <button type="button" id="de-wifi-rescan" class="ed-btn">Rescan Networks</button>
-          ${net.activeSsid ? `<button type="button" id="de-wifi-disconnect" class="ed-btn">Disconnect ${escHtml(net.activeSsid)}</button>` : ""}
-        </div>
-      </div>
-
-      ${state.wifiPromptSsid ? `
-      <div class="de-section de-inline-prompt">
-        <h4>Connect to ${escHtml(state.wifiPromptSsid)}</h4>
-        <div class="de-btn-row">
-          <input type="password" id="de-wifi-pw" class="de-text-input" placeholder="Enter Wi-Fi passphrase…" autocomplete="off" aria-label="Wi-Fi passphrase">
-          <button type="button" id="de-wifi-pw-submit" class="ed-btn primary">Connect</button>
-          <button type="button" id="de-wifi-pw-cancel" class="ed-btn">Cancel</button>
-        </div>
-      </div>` : ""}
-
-      <div class="de-section">
-        <h4>Available Wireless Networks</h4>
-        <div class="de-list">
-          ${(net.networks || []).length ? net.networks.map((w) => `
-            <div class="de-list-row ${w.connected ? "active" : ""}">
-              <div class="de-list-info">
-                <strong>${escHtml(w.ssid)}</strong>
-                <small class="tabular">Signal ${w.signal}% · ${escHtml(w.security || "Open")}${w.connected ? " · Connected" : ""}</small>
-              </div>
-              <div class="de-list-acts">
-                ${w.connected
-                  ? `<button type="button" class="ed-mini" data-wifi-disc="1">Disconnect</button>`
-                  : `<button type="button" class="ed-mini primary" data-wifi-conn="${escHtml(w.ssid)}" data-wifi-saved="${w.saved ? "1" : "0"}">Connect</button>`}
-              </div>
-            </div>
-          `).join("") : `<div class="guide-task-empty">${net.wifiEnabled ? "No Wi-Fi networks detected." : "Turn Wi-Fi On to scan nearby networks."}</div>`}
-        </div>
-      </div>
-    `;
-
-    $("#de-wifi-toggle")?.addEventListener("click", async () => {
-      const r = await apiPost("/api/desktop/network/wifi-toggle", { enabled: !net.wifiEnabled });
-      if (r.ok) {
-        state.network = r.data;
-        await refreshSession();
-        renderNetworkPane(body);
-      }
-    });
-    $("#de-wifi-rescan")?.addEventListener("click", async () => {
-      await refreshActiveHubTab();
-      state.hooks.toast("Wi-Fi networks refreshed");
-    });
-    const doDisc = async () => {
-      const r = await apiPost("/api/desktop/network/wifi-disconnect", {});
-      if (r.ok) {
-        state.network = r.data;
-        await refreshSession();
-        renderNetworkPane(body);
-        state.hooks.toast("Disconnected from Wi-Fi");
-      }
-    };
-    $("#de-wifi-disconnect")?.addEventListener("click", doDisc);
-    body.querySelectorAll("[data-wifi-disc]").forEach((b) => b.addEventListener("click", doDisc));
-
-    body.querySelectorAll("[data-wifi-conn]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const ssid = btn.dataset.wifiConn;
-        const saved = btn.dataset.wifiSaved === "1";
-        if (!saved) {
-          state.wifiPromptSsid = ssid;
-          renderNetworkPane(body);
-          $("#de-wifi-pw")?.focus();
-          return;
-        }
-        const r = await apiPost("/api/desktop/network/wifi-connect", { ssid });
-        if (r.ok) {
-          state.network = r.data;
-          await refreshSession();
-          refreshNotifications();
-          renderNetworkPane(body);
-          state.hooks.toast(`Connected to ${ssid}`);
-        } else {
-          state.hooks.toast((r.data && r.data.error) || "Wi-Fi connection failed");
-        }
-      });
-    });
-
-    $("#de-wifi-pw-cancel")?.addEventListener("click", () => {
-      state.wifiPromptSsid = null;
-      renderNetworkPane(body);
-    });
-    $("#de-wifi-pw-submit")?.addEventListener("click", async () => {
-      const ssid = state.wifiPromptSsid;
-      const password = ($("#de-wifi-pw") && $("#de-wifi-pw").value) || "";
-      const r = await apiPost("/api/desktop/network/wifi-connect", { ssid, password });
-      if (r.ok) {
-        state.wifiPromptSsid = null;
-        state.network = r.data;
-        await refreshSession();
-        refreshNotifications();
-        renderNetworkPane(body);
-        state.hooks.toast(`Connected to ${ssid}`);
-      } else {
-        state.hooks.toast((r.data && r.data.error) || "Wi-Fi connection failed");
-      }
-    });
-  }
-
-  function renderBluetoothPane(body) {
-    const bt = state.bluetooth || { powered: true, scanning: false, devices: [] };
-    body.innerHTML = `
-      <div class="de-section">
-        <div class="de-btn-row">
-          <button type="button" id="de-bt-power" class="ed-btn ${bt.powered ? "primary" : ""}">Bluetooth: ${bt.powered ? "On" : "Off"}</button>
-          <button type="button" id="de-bt-scan" class="ed-btn">${bt.scanning ? "Scanning…" : "Scan for Devices"}</button>
-        </div>
-      </div>
-
-      <div class="de-section">
-        <h4>Controllers, Audio &amp; Peripherals</h4>
-        <div class="de-list">
-          ${(bt.devices || []).length ? bt.devices.map((dev) => `
-            <div class="de-list-row ${dev.connected ? "active" : ""}">
-              <div class="de-list-info">
-                <strong>${escHtml(dev.name)}</strong>
-                <small class="tabular">${escHtml(dev.kind || "device")} · ${escHtml(dev.mac)}${dev.battery != null ? ` · Battery ${dev.battery}%` : ""}${dev.connected ? " · Connected" : (dev.paired ? " · Paired" : " · Available")}</small>
-              </div>
-              <div class="de-list-acts">
-                ${dev.connected
-                  ? `<button type="button" class="ed-mini" data-bt-act="disconnect" data-bt-mac="${escHtml(dev.mac)}">Disconnect</button>`
-                  : `<button type="button" class="ed-mini primary" data-bt-act="${dev.paired ? "connect" : "pair"}" data-bt-mac="${escHtml(dev.mac)}">${dev.paired ? "Connect" : "Pair &amp; Connect"}</button>`}
-                ${dev.paired ? `<button type="button" class="ed-mini" data-bt-act="forget" data-bt-mac="${escHtml(dev.mac)}">Forget</button>` : ""}
-              </div>
-            </div>
-          `).join("") : `<div class="guide-task-empty">No Bluetooth devices found. Put your controller in pairing mode and click Scan.</div>`}
-        </div>
-      </div>
-    `;
-
-    $("#de-bt-power")?.addEventListener("click", async () => {
-      const r = await apiPost("/api/desktop/bluetooth/action", { action: "power", enabled: !bt.powered });
-      if (r.ok) {
-        state.bluetooth = r.data;
-        await refreshSession();
-        renderBluetoothPane(body);
-      }
-    });
-    $("#de-bt-scan")?.addEventListener("click", async () => {
-      const r = await apiPost("/api/desktop/bluetooth/action", { action: "scan" });
-      if (r.ok) {
-        state.bluetooth = r.data;
-        renderBluetoothPane(body);
-        state.hooks.toast("Scanning for nearby Bluetooth devices…");
-      }
-    });
-    body.querySelectorAll("[data-bt-act]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const r = await apiPost("/api/desktop/bluetooth/action", { action: btn.dataset.btAct, mac: btn.dataset.btMac });
-        if (r.ok) {
-          state.bluetooth = r.data;
-          await refreshSession();
-          refreshNotifications();
-          renderBluetoothPane(body);
-          if (r.data.message) state.hooks.toast(r.data.message);
-        }
-      });
-    });
-  }
-
-  function renderAudioPane(body) {
-    const au = state.audio || { defaultSink: "", defaultSource: "", sinks: [], sources: [] };
-    body.innerHTML = `
-      <div class="de-section">
-        <h4>Audio Output Device (PipeWire / PulseAudio)</h4>
-        <div class="de-list">
-          ${(au.sinks || []).map((s) => `
-            <div class="de-list-row ${s.id === au.defaultSink ? "active" : ""}">
-              <div class="de-list-info">
-                <strong>${escHtml(s.name)}</strong>
-                <small class="tabular">${s.id === au.defaultSink ? "Active Output" : "Available"} · ${Number(s.volume || 75)}%</small>
-              </div>
-              <div class="de-list-acts">
-                <button type="button" class="ed-mini ${s.id === au.defaultSink ? "primary" : ""}" data-audio-sink="${escHtml(s.id)}">${s.id === au.defaultSink ? "Selected" : "Use Output"}</button>
-              </div>
-            </div>
-          `).join("") || `<div class="guide-task-empty">No audio outputs detected.</div>`}
-        </div>
-      </div>
-
-      <div class="de-section">
-        <h4>Microphone Input Device</h4>
-        <div class="de-list">
-          ${(au.sources || []).map((s) => `
-            <div class="de-list-row ${s.id === au.defaultSource ? "active" : ""}">
-              <div class="de-list-info">
-                <strong>${escHtml(s.name)}</strong>
-                <small>${s.id === au.defaultSource ? "Active Microphone" : "Available"}</small>
-              </div>
-              <div class="de-list-acts">
-                <button type="button" class="ed-mini ${s.id === au.defaultSource ? "primary" : ""}" data-audio-src="${escHtml(s.id)}">${s.id === au.defaultSource ? "Selected" : "Use Input"}</button>
-              </div>
-            </div>
-          `).join("") || `<div class="guide-task-empty">No microphone inputs detected.</div>`}
-        </div>
-      </div>
-    `;
-
-    body.querySelectorAll("[data-audio-sink]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const r = await apiPost("/api/desktop/audio-devices", { defaultSink: btn.dataset.audioSink });
-        if (r.ok) {
-          state.audio = r.data;
-          renderAudioPane(body);
-          refreshNotifications();
-          state.hooks.toast("Default audio output switched");
-        }
-      });
-    });
-    body.querySelectorAll("[data-audio-src]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const r = await apiPost("/api/desktop/audio-devices", { defaultSource: btn.dataset.audioSrc });
-        if (r.ok) {
-          state.audio = r.data;
-          renderAudioPane(body);
-          state.hooks.toast("Default microphone switched");
-        }
-      });
-    });
-  }
-
-  function renderStoragePane(body) {
-    const drives = state.storage || [];
-    body.innerHTML = `
-      <div class="de-section">
-        <h4>Mounted Drives &amp; Removable Media</h4>
-        <div class="de-list">
-          ${drives.length ? drives.map((dr) => {
-            const pct = Math.min(100, Math.round((Number(dr.usedGb || 0) / Math.max(1, Number(dr.totalGb || 1))) * 100));
-            const freeGb = Math.max(0, Number(dr.totalGb || 0) - Number(dr.usedGb || 0));
-            return `
-              <div class="de-drive-card">
-                <div class="de-drive-head">
-                  <div>
-                    <strong>${escHtml(dr.label)}</strong>
-                    <small class="tabular">${escHtml(dr.device)} · ${escHtml(dr.fs)} · ${escHtml(dr.mountpoint)}</small>
-                  </div>
-                  <div class="de-list-acts">
-                    ${dr.mounted ? `<button type="button" class="ed-mini" data-drive-browse="${escHtml(dr.mountpoint)}">Browse Files</button>` : ""}
-                    ${dr.removable ? `<button type="button" class="ed-mini ${dr.mounted ? "" : "primary"}" data-drive-act="${dr.mounted ? "eject" : "mount"}" data-drive-id="${escHtml(dr.id)}">${dr.mounted ? "Safe Eject" : "Mount"}</button>` : ""}
-                  </div>
-                </div>
-                <div class="de-drive-bar"><div class="de-drive-fill" style="width:${pct}%"></div></div>
-                <div class="de-drive-meta tabular">
-                  <span>${dr.usedGb} GB used of ${dr.totalGb} GB (${pct}%)</span>
-                  <span>${freeGb} GB free</span>
-                </div>
-              </div>
-            `;
-          }).join("") : `<div class="guide-task-empty">No storage volumes detected.</div>`}
-        </div>
-      </div>
-    `;
-
-    body.querySelectorAll("[data-drive-browse]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const mp = btn.dataset.driveBrowse;
-        close();
-        if (typeof state.hooks.openFileBrowser === "function") {
-          state.hooks.openFileBrowser(mp);
-        }
-      });
-    });
-    body.querySelectorAll("[data-drive-act]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const r = await apiPost("/api/desktop/storage/action", { id: btn.dataset.driveId, action: btn.dataset.driveAct });
-        if (r.ok) {
-          state.storage = r.data.drives || [];
-          renderStoragePane(body);
-          refreshNotifications();
-          if (r.data.message) state.hooks.toast(r.data.message);
-        }
-      });
-    });
-  }
-
-  function renderPowerPane(body) {
-    const s = state.session || {};
-    const curProf = s.powerProfile || "balanced";
-    const sleepMin = Number(s.autoSleepMinutes ?? 30);
-
-    body.innerHTML = `
-      <div class="de-section">
-        <h4>Linux Power Profile</h4>
-        <div class="gd-seg-group" role="group" aria-label="Power profile">
-          ${[
-            { id: "power-saver", label: "Power Saver" },
-            { id: "balanced", label: "Balanced" },
-            { id: "performance", label: "Performance" },
-          ].map((p) => `<button type="button" class="gd-seg-btn ${curProf === p.id ? "active" : ""}" data-power-prof="${p.id}">${p.label}</button>`).join("")}
-        </div>
-      </div>
-
-      <div class="de-section">
-        <h4>Sleep &amp; Lock Screen Security</h4>
-        <div class="de-row">
-          <div><strong>Auto-Suspend on Idle</strong><small>Put PC to sleep when no controller or keyboard input is detected</small></div>
-          <select id="de-autosleep-select" class="gd-size-select tabular" aria-label="Auto suspend timeout">
-            ${[
-              { v: 0, l: "Never" },
-              { v: 15, l: "15 minutes" },
-              { v: 30, l: "30 minutes" },
-              { v: 60, l: "1 hour" },
-              { v: 120, l: "2 hours" },
-            ].map((o) => `<option value="${o.v}" ${sleepMin === o.v ? "selected" : ""}>${o.l}</option>`).join("")}
-          </select>
-        </div>
-        <div class="de-row">
-          <div>
-            <strong>Lock Screen PIN</strong>
-            <small>${s.hasLockPin ? "PIN protection is active on Lock Screen" : "Optional — leave blank for instant one-click / A-button unlock"}</small>
-          </div>
-          <div class="de-btn-row">
-            <input type="password" id="de-pin-input" class="de-text-input" maxlength="12" placeholder="${s.hasLockPin ? "New PIN or blank to clear" : "Set optional PIN…"}" aria-label="Lock screen PIN">
-            <button type="button" id="de-pin-save" class="ed-mini primary">Save PIN</button>
-          </div>
-        </div>
-        <div class="de-btn-row" style="margin-top: 12px;">
-          <button type="button" id="de-lock-now-btn" class="ed-btn primary">Lock Screen Now</button>
-          <button type="button" id="de-open-power-btn" class="ed-btn">Open Power &amp; Session Menu</button>
-        </div>
-      </div>
-    `;
-
-    body.querySelectorAll("[data-power-prof]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const r = await apiPost("/api/desktop/power-profile", { profile: btn.dataset.powerProf });
-        if (r.ok) {
-          if (state.session) state.session.powerProfile = r.data.profile;
-          renderPowerPane(body);
-          refreshNotifications();
-          state.hooks.toast("Power profile: " + r.data.profile);
-        }
-      });
-    });
-    $("#de-autosleep-select")?.addEventListener("change", async (e) => {
-      const r = await apiPost("/api/desktop/session-config", { autoSleepMinutes: Number(e.target.value) });
-      if (r.ok) {
-        await refreshSession();
-        state.hooks.toast("Auto-sleep updated");
-      }
-    });
-    $("#de-pin-save")?.addEventListener("click", async () => {
-      const pin = ($("#de-pin-input") && $("#de-pin-input").value) || "";
-      const r = await apiPost("/api/desktop/session-config", { lockPin: pin });
-      if (r.ok) {
-        await refreshSession();
-        renderPowerPane(body);
-        state.hooks.toast(pin ? "Lock Screen PIN saved" : "Lock Screen PIN cleared");
-      }
-    });
-    $("#de-lock-now-btn")?.addEventListener("click", () => {
-      close();
-      lock();
-    });
-    $("#de-open-power-btn")?.addEventListener("click", () => {
-      close();
-      if (typeof state.hooks.openPower === "function") state.hooks.openPower();
-    });
   }
 
   /* ---------- Window Overview Modal (Alt+Tab / Top Bar Windows) ---------- */
@@ -1046,6 +1529,7 @@
     const modal = $("#de-windows-modal");
     if (!modal) return;
     state.winOpen = true;
+    state.winFocusIdx = 0;
     modal.classList.remove("hidden");
     refreshWindows();
     state.hooks.onOverlayChange("de-windows", true);
@@ -1059,12 +1543,22 @@
     state.hooks.onOverlayChange("de-windows", false);
   }
 
+  function updateWindowsFocusVisuals() {
+    const modal = $("#de-windows-modal");
+    if (!modal || modal.classList.contains("hidden")) return;
+    const btns = Array.from(modal.querySelectorAll("button"));
+    if (!btns.length) return;
+    state.winFocusIdx = Math.max(0, Math.min(btns.length - 1, state.winFocusIdx));
+    btns.forEach((b, i) => b.classList.toggle("keyfocus", i === state.winFocusIdx));
+  }
+
   function renderWindowsModal() {
     const list = $("#de-windows-list");
     if (!list) return;
     const wins = state.windows || [];
     if (!wins.length) {
       list.innerHTML = `<div class="guide-task-empty">No open application windows. Launch a game or app from your shelves to manage windows here.</div>`;
+      updateWindowsFocusVisuals();
       return;
     }
     list.innerHTML = wins.map((w) => `
@@ -1100,6 +1594,7 @@
         }
       });
     });
+    updateWindowsFocusVisuals();
   }
 
   /* ---------- Native Desktop Lock Screen Overlay ---------- */
@@ -1157,81 +1652,280 @@
     state.hooks.toast("Session unlocked");
   }
 
-  /* ---------- Controller & Keyboard Navigation Handler ---------- */
-  function getHubFocusableElements() {
-    const modal = $("#de-hub-modal");
-    if (!modal || modal.classList.contains("hidden")) return [];
-    return Array.from(modal.querySelectorAll("button:not([style*='display:none']), input:not([type='hidden']), select, [tabindex]:not([tabindex='-1'])"));
-  }
+  /* ---------- Exact Settings 2 3-Pane Navigation Handler ---------- */
+  function hubAction(a) {
+    const list = state.hubCards || [];
+    const s = list[state.hubCardIdx];
+    const now = performance.now();
 
-  function updateHubFocusVisuals() {
-    const els = getHubFocusableElements();
-    if (!els.length) return;
-    if (state.hubFocusIdx < 0) state.hubFocusIdx = 0;
-    if (state.hubFocusIdx >= els.length) state.hubFocusIdx = els.length - 1;
-    els.forEach((el, idx) => {
-      if (idx === state.hubFocusIdx) {
-        el.classList.add("keyfocus");
-        el.focus({ preventScroll: true });
-        el.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      } else {
-        el.classList.remove("keyfocus");
+    if (a === "back") {
+      if (state.hubEditing) {
+        state.hubEditing = false;
+        state.hooks.playSfx("back");
+        renderHub();
+        return;
       }
-    });
+      state.hooks.playSfx("back");
+      close();
+      return;
+    }
+
+    if (a === "prevTab" || a === "nextTab") {
+      state.hubEditing = false;
+      const delta = a === "nextTab" ? 1 : -1;
+      state.hubCatIdx = (state.hubCatIdx + delta + DE_TABS.length) % DE_TABS.length;
+      state.hubCardIdx = 0;
+      state.hubMultiIdx = 0;
+      state.hooks.playSfx("move");
+      renderHub();
+      refreshActiveHubTab();
+      return;
+    }
+
+    if (state.hubPane === "nav") {
+      if (a === "up") {
+        state.hubVertLockUntil = now + 220;
+        if (state.hubCatIdx > 0) {
+          state.hubCatIdx--;
+          state.hubCardIdx = 0;
+          state.hubMultiIdx = 0;
+          refreshActiveHubTab();
+        } else {
+          state.hubPane = "nav-foot";
+          state.hubFootIdx = 1;
+        }
+        state.hooks.playSfx("move");
+        renderHub();
+        return;
+      }
+      if (a === "down") {
+        state.hubVertLockUntil = now + 220;
+        if (state.hubCatIdx < DE_TABS.length - 1) {
+          state.hubCatIdx++;
+          state.hubCardIdx = 0;
+          state.hubMultiIdx = 0;
+          refreshActiveHubTab();
+        } else {
+          state.hubPane = "nav-foot";
+          state.hubFootIdx = 0;
+        }
+        state.hooks.playSfx("move");
+        renderHub();
+        return;
+      }
+      if (a === "right" || a === "confirm") {
+        if (a === "right" && now < state.hubVertLockUntil) return;
+        state.hubPane = "cards";
+        state.hubEditing = false;
+        state.hooks.playSfx("move");
+        renderHub();
+        return;
+      }
+      return;
+    }
+
+    if (state.hubPane === "nav-foot") {
+      if (a === "up") {
+        state.hubVertLockUntil = now + 220;
+        if (state.hubFootIdx > 0) {
+          state.hubFootIdx = 0;
+        } else {
+          state.hubPane = "nav";
+          state.hubCatIdx = DE_TABS.length - 1;
+          state.hubCardIdx = 0;
+          refreshActiveHubTab();
+        }
+        state.hooks.playSfx("move");
+        renderHub();
+        return;
+      }
+      if (a === "down") {
+        state.hubVertLockUntil = now + 220;
+        if (state.hubFootIdx < 1) {
+          state.hubFootIdx = 1;
+        } else {
+          state.hubPane = "nav";
+          state.hubCatIdx = 0;
+          state.hubCardIdx = 0;
+          refreshActiveHubTab();
+        }
+        state.hooks.playSfx("move");
+        renderHub();
+        return;
+      }
+      if (a === "left") {
+        state.hubFootIdx = 0;
+        state.hooks.playSfx("move");
+        renderHub();
+        return;
+      }
+      if (a === "right") {
+        if (state.hubFootIdx === 0) {
+          state.hubFootIdx = 1;
+        } else {
+          state.hubPane = "cards";
+          state.hubEditing = false;
+        }
+        state.hooks.playSfx("move");
+        renderHub();
+        return;
+      }
+      if (a === "confirm") {
+        state.hooks.playSfx("confirm");
+        if (state.hubFootIdx === 0) {
+          refreshActiveHubTab().then(() => state.hooks.toast("Hardware status refreshed"));
+        } else {
+          close();
+        }
+        return;
+      }
+      return;
+    }
+
+    // state.hubPane === "cards"
+    const sMultiItems = s && s.multiToggle && Array.isArray(s.items) ? s.items : [];
+    if (state.hubEditing) {
+      if (a === "up" || a === "down") {
+        state.hubVertLockUntil = now + 220;
+        if (s && s.multiToggle && sMultiItems.length) {
+          const cardEl = $("#de-hub-body .s2-card.editing");
+          const neighborIdx = findHubMultiRowNeighbor(cardEl, state.hubMultiIdx, a);
+          if (neighborIdx !== null) {
+            state.hubMultiIdx = neighborIdx;
+            state.hooks.playSfx("move");
+            renderHub();
+            return;
+          }
+        }
+        state.hubEditing = false;
+        if (list.length) {
+          state.hubCardIdx = a === "up" ? (state.hubCardIdx - 1 + list.length) % list.length : (state.hubCardIdx + 1) % list.length;
+        }
+        state.hubMultiIdx = 0;
+        state.hooks.playSfx("move");
+        renderHub();
+        return;
+      }
+      if (a === "left" || a === "right") {
+        const delta = a === "right" ? 1 : -1;
+        if (s && s.multiToggle && sMultiItems.length) {
+          const nextIdx = Math.max(0, Math.min(sMultiItems.length - 1, state.hubMultiIdx + delta));
+          if (nextIdx !== state.hubMultiIdx) {
+            state.hubMultiIdx = nextIdx;
+            state.hooks.playSfx("move");
+            renderHub();
+          }
+          return;
+        }
+        if (s && typeof s.getOptions === "function") {
+          if (stepHubOption(s, delta, false)) {
+            updateFocusedHubCardDom(state.hubCardIdx, s);
+          }
+          return;
+        }
+      }
+      if (a === "confirm") {
+        if (s && s.multiToggle && sMultiItems.length) {
+          const item = sMultiItems[state.hubMultiIdx] || sMultiItems[0];
+          if (item && typeof s.onSelect === "function") {
+            state.hooks.playSfx("confirm");
+            s.onSelect(item.id);
+          }
+          return;
+        }
+        state.hubEditing = false;
+        state.hooks.playSfx("confirm");
+        renderHub();
+      }
+      return;
+    }
+
+    // Card browsing mode (state.hubEditing === false)
+    if (a === "up") {
+      state.hubVertLockUntil = now + 220;
+      if (list.length) state.hubCardIdx = (state.hubCardIdx - 1 + list.length) % list.length;
+      state.hubMultiIdx = 0;
+      state.hooks.playSfx("move");
+      updateHubFocusOnly();
+      return;
+    }
+    if (a === "down") {
+      state.hubVertLockUntil = now + 220;
+      if (list.length) state.hubCardIdx = (state.hubCardIdx + 1) % list.length;
+      state.hubMultiIdx = 0;
+      state.hooks.playSfx("move");
+      updateHubFocusOnly();
+      return;
+    }
+    if (a === "left") {
+      if (now < state.hubVertLockUntil) return;
+      state.hubPane = "nav";
+      state.hubEditing = false;
+      state.hooks.playSfx("move");
+      renderHub();
+      return;
+    }
+    if (a === "right") {
+      return;
+    }
+
+    if (a === "confirm" && s) {
+      if ((s.multiToggle && sMultiItems.length) || typeof s.getOptions === "function") {
+        state.hubEditing = true;
+        if (s.multiToggle && sMultiItems.length) {
+          const activeIdx = sMultiItems.findIndex((x) => x.checked);
+          state.hubMultiIdx = activeIdx >= 0 ? activeIdx : 0;
+        }
+        state.hooks.playSfx("confirm");
+        renderHub();
+        return;
+      }
+      if (s.input && s.inputId) {
+        const inp = document.getElementById(s.inputId);
+        state.hooks.playSfx("confirm");
+        if (inp) {
+          inp.focus();
+          if (typeof state.hooks.openOsk === "function") state.hooks.openOsk(inp);
+        }
+        return;
+      }
+      if (s.action && typeof s.run === "function") {
+        state.hooks.playSfx("confirm");
+        s.run();
+      }
+    }
   }
 
   function handleAction(action) {
     if (state.locked) {
       if (action === "confirm") {
-        typeof state.hooks.playSfx === "function" && state.hooks.playSfx("confirm");
+        state.hooks.playSfx("confirm");
         attemptUnlock();
       }
       return true;
     }
     if (state.hubOpen) {
-      if (action === "back") {
-        typeof state.hooks.playSfx === "function" && state.hooks.playSfx("back");
-        close();
-        return true;
-      }
-      if (action === "prevTab" || action === "nextTab" || action === "left" || action === "right") {
-        const isNext = action === "nextTab" || action === "right";
-        const idx = DE_TABS.findIndex((t) => t.id === state.hubTab);
-        const next = (idx + (isNext ? 1 : -1) + DE_TABS.length) % DE_TABS.length;
-        state.hubTab = DE_TABS[next].id;
-        state.hubFocusIdx = 0;
-        renderHubSidebar();
-        renderHubHeader();
-        refreshActiveHubTab();
-        updateHubFocusVisuals();
-        typeof state.hooks.playSfx === "function" && state.hooks.playSfx("move");
-        return true;
-      }
-      if (action === "up" || action === "down") {
-        const els = getHubFocusableElements();
-        if (els.length) {
-          const dir = action === "down" ? 1 : -1;
-          state.hubFocusIdx = (state.hubFocusIdx + dir + els.length) % els.length;
-          updateHubFocusVisuals();
-        }
-        typeof state.hooks.playSfx === "function" && state.hooks.playSfx("move");
-        return true;
-      }
-      if (action === "confirm") {
-        const els = getHubFocusableElements();
-        const target = els[state.hubFocusIdx];
-        if (target) {
-          typeof state.hooks.playSfx === "function" && state.hooks.playSfx("confirm");
-          target.click();
-        }
-        return true;
-      }
+      hubAction(action);
       return true;
     }
     if (state.winOpen) {
       if (action === "back") {
-        typeof state.hooks.playSfx === "function" && state.hooks.playSfx("back");
+        state.hooks.playSfx("back");
         closeWindows();
+        return true;
+      }
+      const modal = $("#de-windows-modal");
+      const btns = modal ? Array.from(modal.querySelectorAll("button")) : [];
+      if (btns.length && (action === "up" || action === "down" || action === "left" || action === "right")) {
+        const delta = (action === "down" || action === "right") ? 1 : -1;
+        state.winFocusIdx = (state.winFocusIdx + delta + btns.length) % btns.length;
+        state.hooks.playSfx("move");
+        updateWindowsFocusVisuals();
+        return true;
+      }
+      if (action === "confirm" && btns[state.winFocusIdx]) {
+        state.hooks.playSfx("confirm");
+        btns[state.winFocusIdx].click();
         return true;
       }
       return true;
@@ -1247,7 +1941,9 @@
     state.initialized = true;
 
     $("#de-hub-close-btn")?.addEventListener("click", close);
-    $("#de-hub-refresh-btn")?.addEventListener("click", () => refreshActiveHubTab());
+    $("#de-hub-refresh-btn")?.addEventListener("click", () => {
+      refreshActiveHubTab().then(() => state.hooks.toast("Hardware status refreshed"));
+    });
     $("#de-hub-modal")?.addEventListener("click", (e) => {
       if (e.target && e.target.id === "de-hub-modal") close();
     });
@@ -1290,29 +1986,6 @@
         if (r.data.notification) {
           showNotifPopup(r.data.notification.app, r.data.notification.title, r.data.notification.body);
         }
-      }
-    });
-
-    window.addEventListener("keydown", (e) => {
-      if (!state.hubOpen) return;
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        handleAction("down");
-      } else if (e.key === "ArrowUp") {
-        e.preventDefault();
-        handleAction("up");
-      } else if (e.key === "ArrowLeft") {
-        e.preventDefault();
-        handleAction("prevTab");
-      } else if (e.key === "ArrowRight") {
-        e.preventDefault();
-        handleAction("nextTab");
-      } else if (e.key === "Enter") {
-        e.preventDefault();
-        handleAction("confirm");
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        handleAction("back");
       }
     });
 
