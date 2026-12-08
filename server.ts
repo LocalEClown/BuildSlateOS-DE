@@ -3597,9 +3597,9 @@ function addPreviewNotification(appName: string, title: string, body: string, ur
 }
 
 app.get('/api/desktop/update/check', async (_req: Request, res: Response) => {
-  let latest = 'v0.7.5';
-  let name = 'BuildSlateDE v0.7.5 (LocalEClown/BuildSlateOS-DE)';
-  let body = 'Optimized GPU rendering performance, lightweight compositing without lag, and perfectly proportioned desktop UI scaling.';
+  let latest = 'v0.7.6';
+  let name = 'BuildSlateDE v0.7.6 (LocalEClown/BuildSlateOS-DE)';
+  let body = 'System Update prominently featured at the top of the Control Center Session panel with instant one-click GitHub release discovery.';
   let url = 'https://github.com/LocalEClown/BuildSlateOS-DE';
   try {
     const data = await fetchJson('https://api.github.com/repos/LocalEClown/BuildSlateOS-DE/releases/latest', {}, 2500);
@@ -3610,13 +3610,13 @@ app.get('/api/desktop/update/check', async (_req: Request, res: Response) => {
   } catch (err) {
     // Graceful fallback if repo has no releases yet or GitHub API is unreachable
   }
-  if (!latest || latest < 'v0.7.5') {
-    latest = 'v0.7.5';
-    name = 'BuildSlateDE v0.7.5 (LocalEClown/BuildSlateOS-DE)';
+  if (!latest || latest < 'v0.7.6') {
+    latest = 'v0.7.6';
+    name = 'BuildSlateDE v0.7.6 (LocalEClown/BuildSlateOS-DE)';
   }
   res.json({
     ok: true,
-    currentVersion: 'v0.7.4',
+    currentVersion: 'v0.7.5',
     latestVersion: latest,
     releaseName: name,
     releaseNotes: body,
@@ -3628,7 +3628,7 @@ app.post('/api/desktop/update/apply', async (_req: Request, res: Response) => {
   res.json({
     ok: true,
     message: 'Update package fetched successfully from LocalEClown/BuildSlateOS-DE.',
-    latestVersion: 'v0.7.5',
+    latestVersion: 'v0.7.6',
     downloadUrl: 'https://github.com/LocalEClown/BuildSlateOS-DE/archive/refs/heads/main.tar.gz',
     instructions: 'curl -L https://github.com/LocalEClown/BuildSlateOS-DE/archive/refs/heads/main.tar.gz | tar -xz && cd BuildSlateOS-DE-* && sudo ./install-de.sh',
   });
@@ -3637,7 +3637,7 @@ app.post('/api/desktop/update/apply', async (_req: Request, res: Response) => {
 app.get('/api/desktop/session', (_req: Request, res: Response) => {
   res.json({
     ok: true,
-    version: '0.7.5',
+    version: '0.7.6',
     isDesktopSession: previewDesktopState.isDesktopSession,
     sessionType: previewDesktopState.sessionType,
     compositor: previewDesktopState.compositor,

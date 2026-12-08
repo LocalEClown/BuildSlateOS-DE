@@ -1,4 +1,4 @@
-/* BuildSlateDE v0.7.5 — Native Linux Desktop Environment Shell Controller
+/* BuildSlateDE v0.7.6 — Native Linux Desktop Environment Shell Controller
  * Manages the Top Bar system tray, Desktop Control Center (Session & Install, Displays,
  * Wi-Fi & Network, Bluetooth, Audio Devices, Storage & Drives, Power & Security),
  * Window Overview switcher, Lock Screen overlay, and Desktop Notification Center.
@@ -82,9 +82,9 @@
     } catch {
       return {
         ok: true,
-        currentVersion: "v0.7.4",
-        latestVersion: "v0.7.5",
-        releaseName: "BuildSlateDE v0.7.5 (LocalEClown/BuildSlateOS-DE)",
+        currentVersion: "v0.7.5",
+        latestVersion: "v0.7.6",
+        releaseName: "BuildSlateDE v0.7.6 (LocalEClown/BuildSlateOS-DE)",
         releaseNotes: "Up to date with LocalEClown/BuildSlateOS-DE repository.",
       };
     }
