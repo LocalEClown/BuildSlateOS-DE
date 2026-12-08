@@ -7679,18 +7679,18 @@
     },
     {
       group: "library",
-      label: "Download Couch DE Linux Installer (v0.6.1)",
-      desc: "Download couch-launcher-v0.6.1-linux.tar.gz to install Couch DE as a full native Linux Desktop Environment or launcher",
+      label: "Download Couch DE Linux Installer (v0.6.2)",
+      desc: "Download couch-launcher-v0.6.2-linux.tar.gz to install Couch DE as a full native Linux Desktop Environment or launcher",
       action: true,
       getActionLabel: () => "Download",
       run: () => {
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
-        a.download = "couch-launcher-v0.6.1-linux.tar.gz";
+        a.download = "couch-launcher-v0.6.2-linux.tar.gz";
         document.body.appendChild(a);
         a.click();
         a.remove();
-        toast("Downloading couch-launcher-v0.6.1-linux.tar.gz…");
+        toast("Downloading couch-launcher-v0.6.2-linux.tar.gz…");
       },
     },
     {
@@ -7698,7 +7698,7 @@
       label: "Version",
       desc: "Installed Couch DE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.6.1"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.6.2"),
     },
 
     /* --- Developer Mode (Gated) --- */

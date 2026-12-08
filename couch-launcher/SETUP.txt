@@ -1,13 +1,14 @@
-COUCH DE v0.6.1  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.6.2  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click couch-launcher-v0.6.1-linux.tar.gz and choose "Extract here".
+1. Right-click couch-launcher-v0.6.2-linux.tar.gz and choose "Extract here".
 2. Open the extracted couch-launcher folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh
    (Pass --autologin=$USER for instant boot straight into Couch DE on SDDM/GDM.)
 3. Log out of your current desktop. At your Linux login screen (SDDM / GDM / LightDM),
    select "Couch DE (Wayland)" (or "Couch DE (X11 Fallback)" if Xorg is installed) and sign in!
+   Run `couch-de-session --check` anytime to verify your Wayland/X11 stack.
    Session diagnostics are logged to: ~/.config/custom-launcher/session.log
    To uninstall the system session later: sudo ./install-de.sh --uninstall
 
@@ -17,8 +18,12 @@ OPTION B: INSTALL AS A STANDALONE APP LAUNCHER (INSIDE KDE / GNOME)
 2. Launch "Couch DE" from your desktop or application menu anytime.
 
 REQUIREMENTS
-- Wayland compositor (labwc, kwin_wayland, gamescope, or cage — auto-installed by install-de.sh)
+- Wayland compositor (kwin_wayland, labwc, cage, or gamescope — auto-installed by install-de.sh)
 - WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
+
+NEW IN v0.6.2 — FEDORA KDE SDDM LOGIN BOUNCE-BACK FIX
+- Fixed Fatal kwin_wayland Launcher Crash (exit 127): fixed an env-wrapping bug in couch-de-session that prevented kwin_wayland from launching, removed forced QT_QPA_PLATFORM=wayland before KWin starts (which forced KWin 6 into nested client mode instead of DRM/KMS), and switched Auto Wayland priority to kwin_wayland -> labwc -> cage -> gamescope so Fedora KDE boots on its proven native compositor first with automatic failover.
+- Fixed Instant-Exit Shell & Stale Config Traps: added Gio.ApplicationFlags.NON_UNIQUE to GTK4 couch-de-shell.py to prevent D-Bus immediate rc=0 exits, hardened launcher.py failover to catch any premature (<3s) shell exit even with rc=0, cleaned stale Chromium SingletonLock files, removed GBM_BACKEND=nvidia-drm (hybrid GPU safe), automatically replaces stale v0.6.0 labwc rc.xml configs, installs couch-de-inner into /usr/local/bin with Fedora SELinux restorecon labels, added `couch-de-session --check`, and made "Install Desktop Environment" open a visible interactive terminal.
 
 NEW IN v0.6.1 — FEDORA WAYLAND & X11 SESSION BOOT RELIABILITY FIX
 - Fixed Wayland Crash & SDDM Login Bounce-Back: hardened couch-de-session with an argumentless inner session runner (couch-de-inner) launched inside the live compositor, added automatic Wayland compositor failover (labwc -> kwin_wayland -> cage -> gamescope) if a compositor exits immediately, added real WebKitGTK 6.0 (GTK4) & WebKit2 4.1 (GTK3) --probe checks + automatic WebKitGTK -> Qt6 -> Chromium -> Firefox failover in launcher.py, enabled WEBKIT_DISABLE_DMABUF_RENDERER=1 + WLR_NO_HARDWARE_CURSORS=1 on NVIDIA to prevent Wayland EGL crashes, and fixed Fedora SELinux labels (install -m + restorecon -RF) and world-readable /opt/couch-de permissions.

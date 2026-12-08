@@ -66,7 +66,7 @@ def run_webkit_gtk4(url: str, title: str, fullscreen: bool) -> int:
         import gi
         gi.require_version("Gtk", "4.0")
         gi.require_version("WebKit", "6.0")
-        from gi.repository import Gdk, GLib, Gtk, WebKit  # type: ignore
+        from gi.repository import Gdk, Gio, GLib, Gtk, WebKit  # type: ignore
     except Exception as e:
         print(f"[couch-de-shell] GTK4/WebKit6 unavailable: {e}", file=sys.stderr)
         return 42
@@ -75,7 +75,10 @@ def run_webkit_gtk4(url: str, title: str, fullscreen: bool) -> int:
         print("[couch-de-shell] GTK4 display init_check() failed", file=sys.stderr)
         return 42
 
-    app = Gtk.Application(application_id="org.couchde.shell")
+    app = Gtk.Application(
+        application_id="org.couchde.shell",
+        flags=Gio.ApplicationFlags.NON_UNIQUE,
+    )
 
     def on_activate(gtk_app):
         win = Gtk.ApplicationWindow(application=gtk_app, title=title)

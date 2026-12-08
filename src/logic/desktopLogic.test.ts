@@ -151,16 +151,17 @@ test('normalizers and lock PIN verification handle defaults and edge cases', () 
 test('Wayland/X11 failover chain and fast-crash recovery prevent SDDM bounce-back loops', () => {
   assert.deepEqual(
     buildCompositorFailoverChain('auto', ['gamescope', 'kwin_wayland', 'labwc'], 'wayland'),
-    ['labwc', 'kwin_wayland', 'gamescope'],
+    ['kwin_wayland', 'labwc', 'gamescope'],
   );
   assert.deepEqual(
-    buildCompositorFailoverChain('kwin_wayland', ['labwc', 'kwin_wayland'], 'wayland'),
-    ['kwin_wayland', 'labwc'],
+    buildCompositorFailoverChain('labwc', ['labwc', 'kwin_wayland'], 'wayland'),
+    ['labwc', 'kwin_wayland'],
   );
   assert.deepEqual(buildCompositorFailoverChain('auto', [], 'x11'), ['direct-x11']);
 
   assert.equal(shouldFailoverSessionProcess(42, 0.2), true);
   assert.equal(shouldFailoverSessionProcess(139, 1.5), true);
-  assert.equal(shouldFailoverSessionProcess(0, 1.0), false);
-  assert.equal(shouldFailoverSessionProcess(1, 30.0), false);
+  assert.equal(shouldFailoverSessionProcess(0, 0.2, 6, true), true);
+  assert.equal(shouldFailoverSessionProcess(0, 12.0, 6, true), false);
+  assert.equal(shouldFailoverSessionProcess(1, 30.0, 6, true), false);
 });

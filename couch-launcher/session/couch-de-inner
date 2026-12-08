@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Couch DE — Inner Desktop Session Runner
+# Couch DE v0.6.2 — Inner Desktop Session Runner
 # Executed INSIDE the running Wayland or X11 compositor once WAYLAND_DISPLAY / DISPLAY is live.
-# Never uses blocking systemd restarts so the session never hangs on Fedora splash / SDDM.
 
 CONFIG_ROOT="${XDG_CONFIG_HOME:-$HOME/.config}/custom-launcher"
 mkdir -p "$CONFIG_ROOT" 2>/dev/null || true
@@ -10,6 +9,8 @@ SESSION_LOG="$CONFIG_ROOT/session.log"
 log_msg() {
   printf '[%s] [inner] %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo now)" "$*" >> "$SESSION_LOG" 2>/dev/null || true
 }
+
+export PATH="/usr/local/bin:/usr/bin:/bin:${PATH:-}"
 
 # Locate Couch DE installation directory
 APP_DIR="${COUCH_DE_HOME:-}"
@@ -36,9 +37,42 @@ export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-CouchDE}"
 export XDG_SESSION_DESKTOP="${XDG_SESSION_DESKTOP:-couch-de}"
 export DESKTOP_SESSION="${DESKTOP_SESSION:-couch-de}"
 
+# Now that the compositor is live, configure client toolkit backends safely
+if [[ "${XDG_SESSION_TYPE:-wayland}" == "wayland" ]]; then
+  export QT_QPA_PLATFORM="wayland;xcb"
+  export GDK_BACKEND="wayland,x11"
+  export MOZ_ENABLE_WAYLAND="1"
+  export SDL_VIDEODRIVER="wayland,x11"
+  export ELECTRON_OZONE_PLATFORM_HINT="auto"
+else
+  export QT_QPA_PLATFORM="xcb"
+  export GDK_BACKEND="x11"
+  export SDL_VIDEODRIVER="x11"
+  export ELECTRON_OZONE_PLATFORM_HINT="x11"
+fi
+
 # Prevent WebKitGTK 4.1 / 6.0 DMA-BUF renderer crashes & blank screens on Fedora Wayland/X11/NVIDIA
 if [[ "${COUCH_DE_WEBKIT_DMABUF:-0}" != "1" ]]; then
   export WEBKIT_DISABLE_DMABUF_RENDERER="1"
+fi
+
+# Wait briefly (up to 3s) for the Wayland socket to accept connections before starting GUI shell
+if [[ "${XDG_SESSION_TYPE:-wayland}" == "wayland" && -n "${XDG_RUNTIME_DIR:-}" ]]; then
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    if [[ -n "${WAYLAND_DISPLAY:-}" && -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; then
+      break
+    fi
+    # Auto-discover wayland-0 / wayland-1 if compositor did not export WAYLAND_DISPLAY yet
+    if [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
+      for sock in "$XDG_RUNTIME_DIR"/wayland-*; do
+        if [[ -S "$sock" ]]; then
+          export WAYLAND_DISPLAY="$(basename "$sock")"
+          break 2
+        fi
+      done
+    fi
+    sleep 0.2
+  done
 fi
 
 log_msg "Inner runner starting (APP_DIR=$APP_DIR, MODE=${XDG_SESSION_TYPE:-?}, COMP=${COUCH_DE_COMPOSITOR:-?}, WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-none}, DISPLAY=${DISPLAY:-none})"
@@ -54,12 +88,10 @@ if command -v systemctl >/dev/null 2>&1; then
   systemctl --user import-environment \
     DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP \
     XDG_SESSION_TYPE DESKTOP_SESSION COUCH_DE_SESSION >/dev/null 2>&1 &
-  # Audio & XDG Desktop Portal — ALWAYS --no-block so login NEVER freezes!
   systemctl --user start --no-block pipewire.socket pipewire-pulse.socket wireplumber.service >/dev/null 2>&1 &
   systemctl --user restart --no-block xdg-desktop-portal.service >/dev/null 2>&1 &
 fi
 
-# Start background desktop daemons once compositor is live
 start_bg() {
   local bin="$1"
   shift
@@ -86,9 +118,14 @@ done
 start_bg udiskie --smart-tray --automount
 start_bg ydotoold
 
-# Launch Couch DE desktop shell server & GUI host (launcher.py handles WebKitGTK -> Qt6 -> Chromium -> Firefox fallback)
 log_msg "Launching python3 $APP_DIR/launcher.py --session"
 python3 "$APP_DIR/launcher.py" --session >> "$SESSION_LOG" 2>&1
 RC=$?
 log_msg "launcher.py exited with code $RC"
+
+# If running under labwc, explicitly exit labwc when the shell exits so Log Out returns to SDDM cleanly
+if [[ "${COUCH_DE_COMPOSITOR:-}" == "labwc" ]] && command -v labwc >/dev/null 2>&1; then
+  labwc --exit >/dev/null 2>&1 || true
+fi
+
 exit "$RC"

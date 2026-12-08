@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Couch DE v0.6.1 — Native Linux Desktop Environment Installer
+# Couch DE v0.6.2 — Native Linux Desktop Environment Installer
 # Installs Couch DE as a real login-screen Wayland & X11 Desktop Environment
 # (SDDM / GDM / LightDM / Greetd) alongside your existing desktop (KDE/GNOME).
 # Hardened for Fedora SELinux, umask safety, GTK4/WebKit6, and Wayland-only systems.
@@ -8,6 +8,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALL_ROOT="/opt/couch-de"
 SESSION_BIN="/usr/local/bin/couch-de-session"
+INNER_BIN="/usr/local/bin/couch-de-inner"
 WAYLAND_DESKTOP="/usr/share/wayland-sessions/couch-de.desktop"
 X11_DESKTOP="/usr/share/xsessions/couch-de-x11.desktop"
 PORTAL_CONF="/usr/share/xdg-desktop-portal/couch-de-portals.conf"
@@ -44,7 +45,7 @@ fi
 if [[ "$UNINSTALL" -eq 1 ]]; then
   echo "Removing Couch DE native Linux desktop session..."
   rm -rf "$INSTALL_ROOT"
-  rm -f "$SESSION_BIN" "$WAYLAND_DESKTOP" "$X11_DESKTOP" "$PORTAL_CONF" "$SDDM_AUTOLOGIN_CONF"
+  rm -f "$SESSION_BIN" "$INNER_BIN" "$WAYLAND_DESKTOP" "$X11_DESKTOP" "$PORTAL_CONF" "$SDDM_AUTOLOGIN_CONF"
   echo "Couch DE removed cleanly. Your previous desktop environments (KDE/GNOME) remain intact."
   exit 0
 fi
@@ -113,10 +114,11 @@ chmod 755 \
   "$INSTALL_ROOT/session/couch-de-shell.py"
 
 echo "[3/4] Registering Wayland, X11, and XDG Portal desktop sessions..."
-# Install executable directly into /usr/local/bin (not a symlink to /opt) so Fedora SELinux labels it bin_t
+# Install executables directly into /usr/local/bin so Fedora SELinux labels both as bin_t
 mkdir -p /usr/local/bin /usr/share/wayland-sessions /usr/share/xsessions /usr/share/xdg-desktop-portal
-rm -f "$SESSION_BIN"
+rm -f "$SESSION_BIN" "$INNER_BIN"
 install -m 755 "$INSTALL_ROOT/session/couch-de-session" "$SESSION_BIN"
+install -m 755 "$INSTALL_ROOT/session/couch-de-inner" "$INNER_BIN"
 install -m 644 "$INSTALL_ROOT/session/couch-de.desktop" "$WAYLAND_DESKTOP"
 install -m 644 "$INSTALL_ROOT/session/couch-de-portals.conf" "$PORTAL_CONF"
 
@@ -135,6 +137,7 @@ if command -v restorecon >/dev/null 2>&1; then
   restorecon -RF \
     "$INSTALL_ROOT" \
     "$SESSION_BIN" \
+    "$INNER_BIN" \
     "$WAYLAND_DESKTOP" \
     "$PORTAL_CONF" 2>/dev/null || true
   if [[ "$HAS_XORG" -eq 1 ]]; then
@@ -156,18 +159,9 @@ else
   echo "[4/4] Desktop session registration complete."
 fi
 
-# Print detected runtime diagnostics
-DETECTED_COMPS=""
-for c in labwc kwin_wayland cage gamescope openbox; do
-  if command -v "$c" >/dev/null 2>&1; then
-    DETECTED_COMPS="${DETECTED_COMPS:+$DETECTED_COMPS, }$c"
-  fi
-done
 echo ""
-echo "Couch DE v0.6.1 is now installed as a Native Linux Desktop Environment!"
-echo "  Compositors found : ${DETECTED_COMPS:-none (please install labwc or kwin_wayland)}"
-echo "  X11 Xorg session  : $([[ "$HAS_XORG" -eq 1 ]] && echo "Enabled" || echo "Skipped (Wayland-only system)")"
-echo "  Session log path  : ~/.config/custom-launcher/session.log"
+"$SESSION_BIN" --check || true
 echo ""
+echo "Couch DE v0.6.2 is now installed as a Native Linux Desktop Environment!"
 echo "Log out and choose 'Couch DE (Wayland)' on your SDDM/GDM/LightDM login screen."
 echo "You can switch back to KDE Plasma or GNOME anytime from Power & Session -> Switch Desktop."

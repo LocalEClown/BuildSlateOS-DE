@@ -267,7 +267,7 @@ export function buildCompositorFailoverChain(
   if (preferred !== 'auto' && availSet.has(preferred)) {
     chain.push(preferred);
   }
-  for (const c of ['labwc', 'kwin_wayland', 'cage', 'gamescope']) {
+  for (const c of ['kwin_wayland', 'labwc', 'cage', 'gamescope']) {
     if (availSet.has(c) && !chain.includes(c)) {
       chain.push(c);
     }
@@ -275,8 +275,14 @@ export function buildCompositorFailoverChain(
   return chain;
 }
 
-export function shouldFailoverSessionProcess(exitCode: number, elapsedSeconds: number, thresholdSeconds = 6): boolean {
+export function shouldFailoverSessionProcess(
+  exitCode: number,
+  elapsedSeconds: number,
+  thresholdSeconds = 6,
+  sessionMode = true,
+): boolean {
   if (exitCode === 42) return true;
   if (exitCode !== 0 && elapsedSeconds < thresholdSeconds) return true;
+  if (sessionMode && elapsedSeconds < 3) return true;
   return false;
 }

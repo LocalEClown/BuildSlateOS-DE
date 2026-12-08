@@ -43,7 +43,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeou
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.6.1"
+VERSION = "0.6.2"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "custom-launcher")
@@ -14052,9 +14052,17 @@ def shell_candidates(url, session_mode=False):
 
     ch = chromium_path()
     if ch:
+        # Clear stale SingletonLock files left behind by prior crashed sessions so Chromium never exits early
+        for lock_name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
+            lp = os.path.join(profile, lock_name)
+            try:
+                if os.path.lexists(lp):
+                    os.unlink(lp)
+            except Exception:
+                pass
         ozone_flag = "--ozone-platform=x11" if is_x11 else "--ozone-platform-hint=auto"
         ch_cmd = [
-            ch, "--kiosk", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check",
+            ch, "--kiosk", "--class=couch-de-shell", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check",
             "--autoplay-policy=no-user-gesture-required", "--disable-infobars",
             "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling",
             "--enable-features=VaapiVideoDecoder,VaapiIgnoreDriverChecks", ozone_flag, url,
@@ -14259,9 +14267,10 @@ def main():
             last_rc = _LAUNCHER_BROWSER_PROC.wait()
             elapsed = time.monotonic() - started_at
             log("Shell host [%s] exited rc=%s after %.1fs" % (backend_name, last_rc, elapsed))
-            # If the backend returned 42 (unsupported) OR crashed immediately (< 6s with non-zero rc),
+            # If the backend returned 42 (unsupported), crashed (< 6s non-zero), OR exited prematurely (< 3s in session mode),
             # automatically fail over to the next candidate instead of dropping back to SDDM!
-            if idx + 1 < len(candidates) and (last_rc == 42 or (last_rc != 0 and elapsed < 6.0)):
+            premature_session_exit = bool(args.session) and elapsed < 3.0
+            if idx + 1 < len(candidates) and (last_rc == 42 or (last_rc != 0 and elapsed < 6.0) or premature_session_exit):
                 log("Failing over from [%s] to next shell candidate..." % backend_name)
                 continue
             break
