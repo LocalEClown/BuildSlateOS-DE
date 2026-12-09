@@ -80,6 +80,9 @@ import {
   WIZARD_CALIBRATION_STEPS,
   createCalibrationWizardState,
   advanceCalibrationWizard,
+  updateAxisBaselineTracker,
+  resolveRightStickAxes,
+  resolveLinuxAbsAxisRoles,
   type LibraryItem,
   type RowConfig,
 } from './launcherLogic';
@@ -963,6 +966,73 @@ test('v0.7.13 stationary +1.0 hat guard, evdev paddle keycode slots, XInput/DInp
   assert.equal(wiz.collected.back, 0);
   assert.equal(wiz.collected.lt, 'axis:3:+1');
   assert.equal(wiz.collected.backPaddleLeft, 17);
+});
+
+test('v0.7.15 right joystick baseline never poisons after pushing left and preserves up/down across DInput & XInput', () => {
+  // Regression: 8-axis DInput pad where axes[2]=RX, axes[3]=RY, axes[4..5]=0, axes[6..7]=hat
+  let st = updateAxisBaselineTracker(null, [0, 0, 0, 0, 0, 0, 0, 0], { nowMs: 0, mapping: '', protocol: 'dinput' });
+  // First 2 seconds: move right stick up/down/right, then push FULL LEFT (-1.0) for 1.5 seconds, then release
+  st = updateAxisBaselineTracker(st, [0, 0, 0.85, -0.75, 0, 0, 0, 0], { nowMs: 500, mapping: '', protocol: 'dinput' });
+  st = updateAxisBaselineTracker(st, [0, 0, -1.0, 0, 0, 0, 0, 0], { nowMs: 1200, mapping: '', protocol: 'dinput' });
+  st = updateAxisBaselineTracker(st, [0, 0, -1.0, 0, 0, 0, 0, 0], { nowMs: 2600, mapping: '', protocol: 'dinput' });
+  st = updateAxisBaselineTracker(st, [0, 0, 0, 0, 0, 0, 0, 0], { nowMs: 2800, mapping: '', protocol: 'dinput' });
+  st = updateAxisBaselineTracker(st, [0, 0, 0, 0, 0, 0, 0, 0], { nowMs: 3000, mapping: '', protocol: 'dinput' });
+  assert.equal(st.base[2], 0, 'DInput right-stick X axis must NEVER latch to -1 trigger baseline');
+  // Now push right stick UP (-0.9) and DOWN (+0.95): Y axis must remain fully responsive!
+  assert.deepEqual(resolveRightStickAxes([0, 0, 0, -0.9, 0, 0, 0, 0], st.base, { mapping: '', protocol: 'dinput' }), { rx: 0, ry: -0.9 });
+  assert.deepEqual(resolveRightStickAxes([0, 0, 0.4, 0.95, 0, 0, 0, 0], st.base, { mapping: '', protocol: 'dinput' }), { rx: 0.4, ry: 0.95 });
+
+  // Regression: browser-native 19-button 8-axis DInput pad (NO backend protocol hint!)
+  // Holding right stick FULL LEFT (-1.0) for 2.4s must NEVER latch base[2] to -1 or snap stick to (0,0)!
+  let rawSt = updateAxisBaselineTracker(null, [0, 0, 0, 0, 0, 0, 0, 0], { nowMs: 0, mapping: '', buttonCount: 19 });
+  rawSt = updateAxisBaselineTracker(rawSt, [0, 0, -1.0, 0, 0, 0, 0, 0], { nowMs: 100, mapping: '', buttonCount: 19 });
+  rawSt = updateAxisBaselineTracker(rawSt, [0, 0, -1.0, 0, 0, 0, 0, 0], { nowMs: 2500, mapping: '', buttonCount: 19 });
+  assert.equal(rawSt.base[2], 0, 'Holding full left on 19-button raw DInput pad must NEVER latch axis 2 to -1');
+  assert.deepEqual(resolveRightStickAxes([0, 0, -1.0, 0, 0, 0, 0, 0], rawSt.base, { mapping: '' }), { rx: -1.0, ry: 0 });
+  rawSt = updateAxisBaselineTracker(rawSt, [0, 0, 0, 0, 0, 0, 0, 0], { nowMs: 2600, mapping: '', buttonCount: 19 });
+  rawSt = updateAxisBaselineTracker(rawSt, [0, 0, 0, 0, 0, 0, 0, 0], { nowMs: 2760, mapping: '', buttonCount: 19 });
+  assert.equal(rawSt.confirmedCentered[2], true);
+  assert.deepEqual(resolveRightStickAxes([0, 0, 0, -0.85, 0, 0, 0, 0], rawSt.base, { mapping: '' }), { rx: 0, ry: -0.85 });
+
+  // Raw Linux xpad (11 buttons): uninitialized [0..0] triggers settling to -1 promote cleanly
+  let xpadInit = updateAxisBaselineTracker(null, [0, 0, 0, 0, 0, 0, 0, 0], { nowMs: 0, mapping: '', buttonCount: 11 });
+  xpadInit = updateAxisBaselineTracker(xpadInit, [0, 0, -1, 0, 0, -1, 0, 0], { nowMs: 100, mapping: '', buttonCount: 11 });
+  xpadInit = updateAxisBaselineTracker(xpadInit, [0, 0, -1, 0, 0, -1, 0, 0], { nowMs: 200, mapping: '', buttonCount: 11 });
+  xpadInit = updateAxisBaselineTracker(xpadInit, [0, 0, -1, 0, 0, -1, 0, 0], { nowMs: 700, mapping: '', buttonCount: 11 });
+  assert.equal(xpadInit.base[2], -1);
+  assert.equal(xpadInit.base[5], -1);
+  assert.deepEqual(resolveRightStickAxes([0, 0, -1, 0.6, -0.8, -1, 0, 0], xpadInit.base, { mapping: '' }), { rx: 0.6, ry: -0.8 });
+
+  // Raw Linux xpad starting at -1 on connect: axes[2]=-1 (LT), axes[3]=RX, axes[4]=RY, axes[5]=-1 (RT)
+  let xpadSt = updateAxisBaselineTracker(null, [0, 0, -1, 0, 0, -1, 0, 0], { nowMs: 0, mapping: '', protocol: 'xinput-360', buttonCount: 11 });
+  xpadSt = updateAxisBaselineTracker(xpadSt, [0, 0, -1, -1.0, -1.0, -1, 0, 0], { nowMs: 1000, mapping: '', protocol: 'xinput-360', buttonCount: 11 });
+  assert.equal(xpadSt.base[2], -1);
+  assert.equal(xpadSt.base[3], 0);
+  assert.equal(xpadSt.base[4], 0);
+  assert.deepEqual(resolveRightStickAxes([0, 0, -1, 0.6, -0.8, -1, 0, 0], xpadSt.base, { mapping: '', protocol: 'xinput-360' }), { rx: 0.6, ry: -0.8 });
+
+  // Raw 6-axis DInput with middle triggers: axes[2]=RX(0), axes[3]=LT(-1), axes[4]=RT(-1), axes[5]=RY(0)
+  assert.deepEqual(resolveRightStickAxes([0, 0, 0.7, -1, -1, -0.85], [0, 0, 0, -1, -1, 0], { mapping: '', protocol: 'dinput' }), { rx: 0.7, ry: -0.85 });
+
+  // Standard W3C gamepad always uses axes[2]/axes[3] even if axes.length >= 6
+  assert.deepEqual(resolveRightStickAxes([0, 0, -0.5, 0.9, 0, 0], [0, 0, -1, 0, 0, 0], { mapping: 'standard' }), { rx: -0.5, ry: 0.9 });
+
+  // Linux kernel ABS role mapping: DInput ABS_Z/ABS_RZ vs XInput ABS_RX/ABS_RY
+  const dinput4 = resolveLinuxAbsAxisRoles([0x00, 0x01, 0x02, 0x05, 0x10, 0x11]);
+  assert.equal(dinput4[0x02], 'rx');
+  assert.equal(dinput4[0x05], 'ry');
+
+  const dinput6GasBrake = resolveLinuxAbsAxisRoles([0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x09, 0x0a, 0x10, 0x11]);
+  assert.equal(dinput6GasBrake[0x02], 'rx');
+  assert.equal(dinput6GasBrake[0x05], 'ry');
+  assert.equal(dinput6GasBrake[0x0a], 'lt');
+  assert.equal(dinput6GasBrake[0x09], 'rt');
+
+  const xinputRoles = resolveLinuxAbsAxisRoles([0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x10, 0x11]);
+  assert.equal(xinputRoles[0x03], 'rx');
+  assert.equal(xinputRoles[0x04], 'ry');
+  assert.equal(xinputRoles[0x02], 'lt');
+  assert.equal(xinputRoles[0x05], 'rt');
 });
 
 

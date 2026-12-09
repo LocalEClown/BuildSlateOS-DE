@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.14 application runtime */
+/* Main BuildSlateDE v0.7.15 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
 
@@ -6917,7 +6917,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.14";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.15";
     return {
       mode: "check",
       label: "System Update",
@@ -7901,12 +7901,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.14"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.14"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.15"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.15"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.14";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.15";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -7921,7 +7921,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.14"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.15"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -8344,7 +8344,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.14");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.15");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -9334,24 +9334,92 @@
   function getPadAxisBaseline(pad) {
     if (!pad || !pad.axes) return [];
     const axes = Array.from(pad.axes, (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0));
-    let base = padAxisBaselines.get(pad.index);
-    if (!base || base.length !== axes.length) {
-      base = axes.slice();
-      padAxisBaselines.set(pad.index, base);
-      return base;
+    const now = performance.now();
+    const isStandard = pad.mapping === "standard";
+    const isDinput = pad._protocol === "dinput" || isHidGenericPad(pad);
+    const isLinuxRawXpadShape = Boolean(pad.buttons && pad.buttons.length === 11 && axes.length >= 6);
+    let st = padAxisBaselines.get(pad.index);
+    if (!st || !Array.isArray(st.base) || st.base.length !== axes.length) {
+      st = {
+        base: axes.slice(),
+        prev: axes.slice(),
+        confirmedCentered: axes.map((v, i) => (isStandard && i < 4) || (isDinput && i < 4 && Math.abs(v) < 0.25)),
+        sawPositive: axes.map((v) => v >= 0.25),
+        sawMovement: axes.map((v) => Math.abs(v) >= 0.35),
+        centerSince: axes.map((v) => (Math.abs(v) < 0.18 ? now : 0)),
+        negRestSince: axes.map((v) => (v <= -0.94 ? now : 0)),
+      };
+      padAxisBaselines.set(pad.index, st);
+      return st.base;
     }
     for (let i = 0; i < axes.length; i++) {
       const v = axes[i];
+      const pv = st.prev[i] ?? 0;
       if (i === 8 || i === 9) {
-        // If hat returns to center (0 or >1.05 Chromium null), update baseline away from +/-1.0
-        if (Math.abs(v) <= 0.02 || Math.abs(v) > 1.05) base[i] = v;
+        if (Math.abs(v) <= 0.02 || Math.abs(v) > 1.05) st.base[i] = v;
+        st.prev[i] = v;
         continue;
       }
-      if (v <= -0.65 && base[i] > -0.65) base[i] = v;
-      else if (v >= 0.65 && base[i] < 0.65 && base[i] > 0.15) base[i] = v;
-      else if (i < 2 && Math.abs(v) < 0.2 && Math.abs(base[i]) > 0.65) base[i] = 0;
+      if (isStandard && i < 4) {
+        st.base[i] = 0;
+        st.confirmedCentered[i] = true;
+        st.prev[i] = v;
+        continue;
+      }
+      if (v >= 0.25) st.sawPositive[i] = true;
+      if (Math.abs(v) >= 0.35) st.sawMovement[i] = true;
+      if (Math.abs(v) < 0.18) {
+        if (!st.centerSince[i]) st.centerSince[i] = now;
+        if (now - st.centerSince[i] >= 120) {
+          if (Math.abs(st.base[i]) > 0.65) {
+            st.base[i] = 0;
+            st.confirmedCentered[i] = true;
+          } else if (st.sawMovement[i] || st.sawPositive[i]) {
+            st.confirmedCentered[i] = true;
+          }
+        }
+        st.negRestSince[i] = 0;
+      } else {
+        st.centerSince[i] = 0;
+        const pairIdx = i === 2 ? 5 : 2;
+        const pairAtNegRest = (axes[pairIdx] ?? 0) <= -0.94 || (st.base[pairIdx] ?? 0) <= -0.94;
+        const isTriggerCand = !isStandard && !isDinput && (i === 2 || i === 5) && (pairAtNegRest || isLinuxRawXpadShape);
+        if (isTriggerCand && !st.confirmedCentered[i] && v <= -0.94 && Math.abs(v - pv) <= 0.015) {
+          if (!st.negRestSince[i]) st.negRestSince[i] = now;
+          if (st.base[i] > -0.65 && !st.sawPositive[i] && now - st.negRestSince[i] >= 450) {
+            st.base[i] = v;
+          }
+        } else {
+          st.negRestSince[i] = 0;
+        }
+      }
+      st.prev[i] = v;
     }
-    return base;
+    return st.base;
+  }
+
+  function resolveRightStickForPad(pad, padBase) {
+    const axes = (pad && pad.axes) || [];
+    const base = padBase || [];
+    const a = (idx) => (typeof axes[idx] === "number" && Number.isFinite(axes[idx]) ? axes[idx] : 0);
+    const b = (idx) => (typeof base[idx] === "number" && Number.isFinite(base[idx]) ? base[idx] : 0);
+    if (!pad || pad.mapping === "standard" || pad._evdevOnly || axes.length <= 4) {
+      return { rx: a(2), ry: a(3) };
+    }
+    const b2Neg = b(2) <= -0.65;
+    const b3Neg = b(3) <= -0.65;
+    const b4Center = Math.abs(b(4)) < 0.65;
+    const b5Center = Math.abs(b(5)) < 0.65;
+    if (axes.length >= 6 && pad._protocol !== "dinput" && b2Neg && !b3Neg && b4Center) {
+      return { rx: a(3), ry: a(4) };
+    }
+    if (axes.length >= 6 && !b2Neg && b3Neg && b5Center) {
+      return { rx: a(2), ry: a(5) };
+    }
+    if (axes.length >= 6 && b2Neg && b3Neg && b4Center && b5Center) {
+      return { rx: a(4), ry: a(5) };
+    }
+    return { rx: a(2), ry: a(3) };
   }
 
   function isHidGenericPad(pad) {
@@ -14442,19 +14510,7 @@
           }
 
           const padBase = getPadAxisBaseline(p);
-          const isXpadTriggerAxis2 = p.axes.length >= 6 && (padBase[2] ?? 0) <= -0.65;
-          let rx = isXpadTriggerAxis2
-            ? (typeof p.axes[3] === "number" ? p.axes[3] : 0)
-            : (typeof p.axes[2] === "number" ? p.axes[2] : 0);
-          let ry = isXpadTriggerAxis2
-            ? (typeof p.axes[4] === "number" ? p.axes[4] : 0)
-            : (typeof p.axes[3] === "number" ? p.axes[3] : 0);
-          if (!isXpadTriggerAxis2 && Math.abs(rx) < 0.05 && p.axes.length >= 5 && Math.abs(padBase[4] ?? 0) < 0.65) {
-            rx = typeof p.axes[4] === "number" ? p.axes[4] : 0;
-          }
-          if (!isXpadTriggerAxis2 && Math.abs(ry) < 0.05 && p.axes.length >= 6 && Math.abs(padBase[5] ?? 0) < 0.65) {
-            ry = typeof p.axes[5] === "number" ? p.axes[5] : 0;
-          }
+          const { rx, ry } = resolveRightStickForPad(p, padBase);
           if (Math.hypot(rx, ry) > Math.hypot(rStickX, rStickY)) {
             rStickX = rx;
             rStickY = ry;

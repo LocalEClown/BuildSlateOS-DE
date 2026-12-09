@@ -44,7 +44,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeou
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.14"
+VERSION = "0.7.15"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "custom-launcher")
@@ -8719,6 +8719,7 @@ def exit_running_items(mode="apps"):
 
 
 _JS_EVENT = struct.Struct("<IhBB")
+_JSIOCGAXES = 0x80016A11  # _IOR('j', 0x11, 1)
 _JSIOCGNAME_128 = 0x80806A13  # _IOR('j', 0x13, 128)
 _JSIOCGAXMAP = 0x80406A32  # _IOR('j', 0x32, 64)
 _JSIOCGBTNMAP = 0x84006A34  # _IOR('j', 0x34, 1024)
@@ -9100,7 +9101,7 @@ def _read_evdev_gamepad_meta(fd, ev_path):
     try:
         abuf = bytearray(8)
         fcntl.ioctl(fd, _EVIOCGBIT_ABS_8, abuf)
-        for ax_code in (0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x10, 0x11):
+        for ax_code in (0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x09, 0x0A, 0x10, 0x11):
             if abuf[ax_code // 8] & (1 << (ax_code % 8)):
                 try:
                     ib = bytearray(24)
@@ -9112,6 +9113,8 @@ def _read_evdev_gamepad_meta(fd, ev_path):
     except OSError:
         pass
 
+    axis_roles = _resolve_linux_abs_axis_roles(abs_info.keys())
+
     return {
         "path": ev_path,
         "name": name or "Linux Evdev Gamepad",
@@ -9121,7 +9124,57 @@ def _read_evdev_gamepad_meta(fd, ev_path):
         "codes": pad_codes,
         "bmap": ev_btn_map,
         "abs": abs_info,
+        "axis_roles": axis_roles,
     }
+
+
+def _resolve_linux_abs_axis_roles(present_codes):
+    """Map Linux ABS_* axis codes to semantic roles for both XInput/xpad and DInput HID pads."""
+    codes = set(int(c) for c in (present_codes or []))
+    roles = {}
+    if 0x00 in codes:
+        roles[0x00] = "lx"
+    if 0x01 in codes:
+        roles[0x01] = "ly"
+    if 0x10 in codes:
+        roles[0x10] = "hatx"
+    if 0x11 in codes:
+        roles[0x11] = "haty"
+
+    has_rx = 0x03 in codes
+    has_ry = 0x04 in codes
+    has_z = 0x02 in codes
+    has_rz = 0x05 in codes
+    has_gas_brake = (0x09 in codes) or (0x0A in codes)
+
+    # DInput HID pads commonly expose Right Stick on ABS_Z (0x02) + ABS_RZ (0x05),
+    # either without ABS_RX/ABS_RY or with analog triggers on ABS_BRAKE (0x0A) / ABS_GAS (0x09).
+    dinput_z_rz_stick = has_z and has_rz and ((not has_rx and not has_ry) or has_gas_brake)
+    if dinput_z_rz_stick:
+        roles[0x02] = "rx"
+        roles[0x05] = "ry"
+        if 0x0A in codes:
+            roles[0x0A] = "lt"
+        elif has_rx:
+            roles[0x03] = "lt"
+        if 0x09 in codes:
+            roles[0x09] = "rt"
+        elif has_ry:
+            roles[0x04] = "rt"
+    else:
+        if has_rx:
+            roles[0x03] = "rx"
+        if has_ry:
+            roles[0x04] = "ry"
+        if has_z:
+            roles[0x02] = "lt"
+        if has_rz:
+            roles[0x05] = "rt"
+        if 0x0A in codes:
+            roles[0x0A] = "lt"
+        if 0x09 in codes:
+            roles[0x09] = "rt"
+    return roles
 
 
 def _collect_gamepad_diagnostics():
@@ -9169,28 +9222,31 @@ def _collect_gamepad_diagnostics():
 
 
 def _detect_js_axis_map(fd):
-    """Inspect Linux joystick axis semantic map via JSIOCGAXMAP."""
+    """Inspect Linux joystick axis semantic map via JSIOCGAXES + JSIOCGAXMAP (XInput & DInput aware)."""
     roles = {}
     try:
+        num_axes = 0
+        try:
+            nbuf = bytearray(1)
+            fcntl.ioctl(fd, _JSIOCGAXES, nbuf)
+            num_axes = int(nbuf[0])
+        except OSError:
+            num_axes = 0
         buf = bytearray(64)
         fcntl.ioctl(fd, _JSIOCGAXMAP, buf)
-        for idx, code in enumerate(buf):
-            if code == 0x00:
-                roles[idx] = "lx"
-            elif code == 0x01:
-                roles[idx] = "ly"
-            elif code == 0x03:
-                roles[idx] = "rx"
-            elif code == 0x04:
-                roles[idx] = "ry"
-            elif code in (0x02, 0x0A):  # ABS_Z / ABS_BRAKE
-                roles[idx] = "lt"
-            elif code in (0x05, 0x09):  # ABS_RZ / ABS_GAS
-                roles[idx] = "rt"
-            elif code == 0x10:  # ABS_HAT0X
-                roles[idx] = "hatx"
-            elif code == 0x11:  # ABS_HAT0Y
-                roles[idx] = "haty"
+        if num_axes <= 0 or num_axes > 64:
+            # Fallback: stop after last non-zero axis entry (keep index 0 which is ABS_X = 0x00)
+            last_nz = 0
+            for idx, code in enumerate(buf):
+                if code != 0:
+                    last_nz = idx
+            num_axes = min(64, last_nz + 1)
+        active_codes = [buf[i] for i in range(num_axes)]
+        code_roles = _resolve_linux_abs_axis_roles(active_codes)
+        for idx, code in enumerate(active_codes):
+            role = code_roles.get(code)
+            if role:
+                roles[idx] = role
     except OSError:
         roles = {0: "lx", 1: "ly", 2: "lt", 3: "rx", 4: "ry", 5: "rt", 6: "hatx", 7: "haty"}
     return roles
@@ -11906,7 +11962,7 @@ def _js_select_exit_watcher():
                                     else:
                                         bp_btns_down.discard(bkey)
                         elif ev_t == _EV_ABS:
-                            role_map = {0x00: "lx", 0x01: "ly", 0x03: "rx", 0x04: "ry", 0x02: "lt", 0x05: "rt", 0x10: "hatx", 0x11: "haty"}
+                            role_map = em.get("axis_roles") or {0x00: "lx", 0x01: "ly", 0x03: "rx", 0x04: "ry", 0x02: "lt", 0x05: "rt", 0x09: "rt", 0x0A: "lt", 0x10: "hatx", 0x11: "haty"}
                             role = role_map.get(ev_c)
                             if role:
                                 mn, mx = abs_meta.get(ev_c, (-32767, 32767))

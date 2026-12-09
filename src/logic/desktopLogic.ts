@@ -95,7 +95,7 @@ export function buildWaylandSessionDesktopEntry(execPath = '/usr/local/bin/build
   const safeExec = execPath.replace(/[\r\n]/g, '').trim() || '/usr/local/bin/buildslate-de-session';
   return [
     '[Desktop Entry]',
-    'Name=BuildSlateDE (v0.7.14 — Wayland)',
+    'Name=BuildSlateDE (v0.7.15 — Wayland)',
     'Comment=Native 10-foot Linux gaming & living-room desktop environment',
     `Exec=${safeExec} --wayland`,
     `TryExec=${safeExec}`,
@@ -110,7 +110,7 @@ export function buildX11SessionDesktopEntry(execPath = '/usr/local/bin/buildslat
   const safeExec = execPath.replace(/[\r\n]/g, '').trim() || '/usr/local/bin/buildslate-de-session';
   return [
     '[Desktop Entry]',
-    'Name=BuildSlateDE (v0.7.14 — X11 Fallback)',
+    'Name=BuildSlateDE (v0.7.15 — X11 Fallback)',
     'Comment=Native 10-foot Linux desktop environment over X11/Openbox',
     `Exec=${safeExec} --x11`,
     `TryExec=${safeExec}`,
@@ -200,7 +200,7 @@ export function pushDesktopNotification(
 ): { list: DesktopNotification[]; shouldPopToast: boolean; created: DesktopNotification } {
   const created: DesktopNotification = {
     id: input.id || `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    app: String(input.app || 'BuildSlateDE (v0.7.14)').slice(0, 48),
+    app: String(input.app || 'BuildSlateDE (v0.7.15)').slice(0, 48),
     title: String(input.title || 'Notification').slice(0, 120),
     body: String(input.body || '').slice(0, 320),
     urgency: input.urgency === 'critical' || input.urgency === 'low' ? input.urgency : 'normal',
@@ -690,7 +690,7 @@ export function deriveUpdateCardState(
   updateStatus: UpdateRuntimeStatus | null | undefined,
   currentVersion: string,
 ): UpdateCardUiState {
-  const ver = String(currentVersion || '0.7.14').replace(/^v/i, '');
+  const ver = String(currentVersion || '0.7.15').replace(/^v/i, '');
   const curTag = `v${ver}`;
   const upd = updateInfo || null;
   const ust = updateStatus || null;

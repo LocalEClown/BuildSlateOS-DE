@@ -2389,3 +2389,176 @@ export function resolveRecentLaunchFocusIndex(
   if (idx >= 0) return idx;
   return Math.max(0, Math.min(items.length - 1, fallbackIdx));
 }
+
+export interface AxisBaselineTrackerState {
+  base: number[];
+  prev: number[];
+  confirmedCentered: boolean[];
+  sawPositive: boolean[];
+  sawMovement: boolean[];
+  centerSince: number[];
+  negRestSince: number[];
+}
+
+export function updateAxisBaselineTracker(
+  prevState: AxisBaselineTrackerState | null | undefined,
+  rawAxes: ReadonlyArray<number>,
+  opts: {
+    nowMs: number;
+    mapping?: string;
+    protocol?: string;
+    isHidGeneric?: boolean;
+    buttonCount?: number;
+  },
+): AxisBaselineTrackerState {
+  const axes = Array.from(rawAxes || [], (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0));
+  const now = typeof opts.nowMs === 'number' && Number.isFinite(opts.nowMs) ? opts.nowMs : 0;
+  const isStandard = opts.mapping === 'standard';
+  const isDinput = opts.protocol === 'dinput' || Boolean(opts.isHidGeneric);
+  const isLinuxRawXpadShape = opts.buttonCount === 11 && axes.length >= 6;
+
+  if (!prevState || prevState.base.length !== axes.length) {
+    return {
+      base: axes.slice(),
+      prev: axes.slice(),
+      confirmedCentered: axes.map((v, i) => (isStandard && i < 4) || (isDinput && i < 4 && Math.abs(v) < 0.25)),
+      sawPositive: axes.map((v) => v >= 0.25),
+      sawMovement: axes.map((v) => Math.abs(v) >= 0.35),
+      centerSince: axes.map((v) => (Math.abs(v) < 0.18 ? now : 0)),
+      negRestSince: axes.map((v) => (v <= -0.94 ? now : 0)),
+    };
+  }
+
+  const base = prevState.base.slice();
+  const prev = prevState.prev.slice();
+  const confirmedCentered = prevState.confirmedCentered.slice();
+  const sawPositive = prevState.sawPositive.slice();
+  const sawMovement = prevState.sawMovement.slice();
+  const centerSince = prevState.centerSince.slice();
+  const negRestSince = prevState.negRestSince.slice();
+
+  for (let i = 0; i < axes.length; i++) {
+    const v = axes[i];
+    const pv = prev[i] ?? 0;
+
+    if (i === 8 || i === 9) {
+      if (Math.abs(v) <= 0.02 || Math.abs(v) > 1.05) base[i] = v;
+      prev[i] = v;
+      continue;
+    }
+
+    // Standard W3C axes 0..3 are always center-resting sticks (LX, LY, RX, RY)
+    if (isStandard && i < 4) {
+      base[i] = 0;
+      confirmedCentered[i] = true;
+      prev[i] = v;
+      continue;
+    }
+
+    if (v >= 0.25) sawPositive[i] = true;
+    if (Math.abs(v) >= 0.35) sawMovement[i] = true;
+
+    // Track sustained center rest: any axis that moved and then rests near 0 for >= 120ms is a centered stick
+    if (Math.abs(v) < 0.18) {
+      if (!centerSince[i]) centerSince[i] = now;
+      if (now - centerSince[i] >= 120) {
+        if (Math.abs(base[i]) > 0.65) {
+          base[i] = 0;
+          confirmedCentered[i] = true;
+        } else if (sawMovement[i] || sawPositive[i]) {
+          confirmedCentered[i] = true;
+        }
+      }
+      negRestSince[i] = 0;
+    } else {
+      centerSince[i] = 0;
+      // Only promote an uninitialized Linux trigger axis (2 or 5) from 0 -> -1 if:
+      // - it is NOT standard and NOT DInput, AND
+      // - it has not already been confirmed center-resting, AND
+      // - EITHER the paired trigger axis (2 <-> 5) is also resting at <= -0.94 OR the pad has the 11-button raw xpad shape
+      const pairIdx = i === 2 ? 5 : 2;
+      const pairAtNegRest = (axes[pairIdx] ?? 0) <= -0.94 || (base[pairIdx] ?? 0) <= -0.94;
+      const isTriggerCandidate = !isStandard && !isDinput && (i === 2 || i === 5) && (pairAtNegRest || isLinuxRawXpadShape);
+      if (isTriggerCandidate && !confirmedCentered[i] && v <= -0.94 && Math.abs(v - pv) <= 0.015) {
+        if (!negRestSince[i]) negRestSince[i] = now;
+        if (base[i] > -0.65 && !sawPositive[i] && now - negRestSince[i] >= 450) {
+          base[i] = v;
+        }
+      } else {
+        negRestSince[i] = 0;
+      }
+    }
+
+    prev[i] = v;
+  }
+
+  return { base, prev, confirmedCentered, sawPositive, sawMovement, centerSince, negRestSince };
+}
+
+export function resolveRightStickAxes(
+  rawAxes: ReadonlyArray<number>,
+  baseline: ReadonlyArray<number>,
+  opts: { mapping?: string; evdevOnly?: boolean; protocol?: string } = {},
+): { rx: number; ry: number } {
+  const axes = rawAxes || [];
+  const base = baseline || [];
+  const a = (idx: number) => (typeof axes[idx] === 'number' && Number.isFinite(axes[idx]) ? axes[idx] : 0);
+  const b = (idx: number) => (typeof base[idx] === 'number' && Number.isFinite(base[idx]) ? base[idx] : 0);
+
+  if (opts.mapping === 'standard' || opts.evdevOnly || axes.length <= 4) {
+    return { rx: a(2), ry: a(3) };
+  }
+  const b2Neg = b(2) <= -0.65;
+  const b3Neg = b(3) <= -0.65;
+  const b4Center = Math.abs(b(4)) < 0.65;
+  const b5Center = Math.abs(b(5)) < 0.65;
+
+  // Raw Linux xpad/xone: [LX(0), LY(1), LT(2=-1), RX(3=0), RY(4=0), RT(5=-1), ...]
+  if (axes.length >= 6 && opts.protocol !== 'dinput' && b2Neg && !b3Neg && b4Center) {
+    return { rx: a(3), ry: a(4) };
+  }
+  // Raw 6-axis DInput with middle triggers: [LX(0), LY(1), RX(2=0), LT(3=-1), RT(4=-1), RY(5=0), ...]
+  if (axes.length >= 6 && !b2Neg && b3Neg && b5Center) {
+    return { rx: a(2), ry: a(5) };
+  }
+  // Raw 6-axis where axes[2] & axes[3] are both triggers and [4, 5] are centered sticks
+  if (axes.length >= 6 && b2Neg && b3Neg && b4Center && b5Center) {
+    return { rx: a(4), ry: a(5) };
+  }
+  // Standard / DInput [LX(0), LY(1), RX(2=0), RY(3=0), ...]
+  return { rx: a(2), ry: a(3) };
+}
+
+export function resolveLinuxAbsAxisRoles(presentCodes: ReadonlyArray<number>): Record<number, 'lx' | 'ly' | 'rx' | 'ry' | 'lt' | 'rt' | 'hatx' | 'haty'> {
+  const present = new Set(presentCodes || []);
+  const hasRxRy = present.has(0x03) && present.has(0x04);
+  const hasGasBrake = present.has(0x09) || present.has(0x0a);
+  const hasZAndRz = present.has(0x02) && present.has(0x05);
+  // DInput HID controllers expose Right Stick on ABS_Z (0x02) & ABS_RZ (0x05)
+  // either without ABS_RX/ABS_RY, or with analog triggers on ABS_BRAKE (0x0a) & ABS_GAS (0x09)
+  const useDinputRightStick = hasZAndRz && (!hasRxRy || hasGasBrake);
+
+  const roles: Record<number, 'lx' | 'ly' | 'rx' | 'ry' | 'lt' | 'rt' | 'hatx' | 'haty'> = {
+    0x00: 'lx',
+    0x01: 'ly',
+    0x10: 'hatx',
+    0x11: 'haty',
+  };
+  if (useDinputRightStick) {
+    roles[0x02] = 'rx';
+    roles[0x05] = 'ry';
+    roles[0x0a] = 'lt';
+    roles[0x09] = 'rt';
+    if (present.has(0x03) && !present.has(0x0a)) roles[0x03] = 'lt';
+    if (present.has(0x04) && !present.has(0x09)) roles[0x04] = 'rt';
+  } else {
+    roles[0x03] = 'rx';
+    roles[0x04] = 'ry';
+    roles[0x02] = 'lt';
+    roles[0x05] = 'rt';
+    roles[0x0a] = 'lt';
+    roles[0x09] = 'rt';
+  }
+  return roles;
+}
+

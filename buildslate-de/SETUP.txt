@@ -1,7 +1,7 @@
-COUCH DE v0.7.14  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.7.15  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click buildslate-de-v0.7.14-linux.tar.gz and choose "Extract here".
+1. Right-click buildslate-de-v0.7.15-linux.tar.gz and choose "Extract here".
 2. Open the extracted buildslate-de folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh
@@ -20,6 +20,10 @@ OPTION B: INSTALL AS A STANDALONE APP LAUNCHER (INSIDE KDE / GNOME)
 REQUIREMENTS
 - Wayland compositor (kwin_wayland, labwc, cage, or gamescope — auto-installed by install-de.sh)
 - WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
+
+NEW IN v0.7.15 — DINPUT & XINPUT RIGHT JOYSTICK AXIS STABILITY FIX
+- Fixed Right Joystick Losing Up/Down After ~2 Seconds: replaced the one-way `-0.65` axis baseline latch in `app.js` and `controllertester.js` with a stateful baseline tracker that never confuses centered joystick axes pushed full left (`-1.0`) for Linux xpad `-1.0` resting triggers, and automatically recovers any axis that returns to center.
+- Native DInput Right Stick Axis Mapping in `launcher.py`: added XInput/DInput-aware Linux `ABS_*` role resolution for both `evdev` and `/dev/input/js*` (`JSIOCGAXES` + `JSIOCGAXMAP`), mapping `ABS_Z`/`ABS_RZ` to Right Stick X/Y and `ABS_BRAKE`/`ABS_GAS` to triggers on DInput HID controllers while preserving standard XInput/xpad layouts.
 
 NEW IN v0.7.14 — UNIVERSAL QUICK GUIDE BAR OVER EVERY APP & GAME
 - Multi-Compositor Window Raising & Restoration: fixed stale window matching across launcher.py and added native SIGUSR1/SIGUSR2 raise/minimize hooks in buildslate-de-shell.py plus KWin Wayland layer-clearing scripts, Hyprland, Sway, wlrctl (labwc), kdotool, and X11 wmctrl+xdotool fullscreen stacking so the Guide Bar rises cleanly on top of any fullscreen game or desktop app and returns focus right back when closed.

@@ -127,25 +127,68 @@
   function getPadRestAxes(pad) {
     if (!pad || !pad.axes) return [];
     const axes = Array.from(pad.axes, (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0));
-    let base = padRestAxes.get(pad.index);
-    if (!base || base.length !== axes.length) {
-      base = axes.slice();
-      padRestAxes.set(pad.index, base);
-      return base;
+    const now = performance.now();
+    const isStandard = pad.mapping === "standard";
+    const isDinput = pad._protocol === "dinput";
+    const isLinuxRawXpadShape = Boolean(pad.buttons && pad.buttons.length === 11 && axes.length >= 6);
+    let st = padRestAxes.get(pad.index);
+    if (!st || !Array.isArray(st.base) || st.base.length !== axes.length) {
+      st = {
+        base: axes.slice(),
+        prev: axes.slice(),
+        confirmedCentered: axes.map((v, i) => (isStandard && i < 4) || (isDinput && i < 4 && Math.abs(v) < 0.25)),
+        sawPositive: axes.map((v) => v >= 0.25),
+        sawMovement: axes.map((v) => Math.abs(v) >= 0.35),
+        centerSince: axes.map((v) => (Math.abs(v) < 0.18 ? now : 0)),
+        negRestSince: axes.map((v) => (v <= -0.94 ? now : 0)),
+      };
+      padRestAxes.set(pad.index, st);
+      return st.base;
     }
     for (let i = 0; i < axes.length; i++) {
       const v = axes[i];
+      const pv = st.prev[i] ?? 0;
       if (i === 8 || i === 9) {
-        if (Math.abs(v) <= 0.02 || Math.abs(v) > 1.05) base[i] = v;
+        if (Math.abs(v) <= 0.02 || Math.abs(v) > 1.05) st.base[i] = v;
+        st.prev[i] = v;
         continue;
       }
-      if (v <= -0.65 && base[i] > -0.65) base[i] = v;
-      else if (v >= 0.65 && base[i] < 0.65 && base[i] > 0.15) base[i] = v;
-      else if (Math.abs(v) < 0.2 && Math.abs(base[i]) > 0.65) {
-        if (i < 2) base[i] = 0;
+      if (isStandard && i < 4) {
+        st.base[i] = 0;
+        st.confirmedCentered[i] = true;
+        st.prev[i] = v;
+        continue;
       }
+      if (v >= 0.25) st.sawPositive[i] = true;
+      if (Math.abs(v) >= 0.35) st.sawMovement[i] = true;
+      if (Math.abs(v) < 0.18) {
+        if (!st.centerSince[i]) st.centerSince[i] = now;
+        if (now - st.centerSince[i] >= 120) {
+          if (Math.abs(st.base[i]) > 0.65) {
+            st.base[i] = 0;
+            st.confirmedCentered[i] = true;
+          } else if (st.sawMovement[i] || st.sawPositive[i]) {
+            st.confirmedCentered[i] = true;
+          }
+        }
+        st.negRestSince[i] = 0;
+      } else {
+        st.centerSince[i] = 0;
+        const pairIdx = i === 2 ? 5 : 2;
+        const pairAtNegRest = (axes[pairIdx] ?? 0) <= -0.94 || (st.base[pairIdx] ?? 0) <= -0.94;
+        const isTriggerCand = !isStandard && !isDinput && (i === 2 || i === 5) && (pairAtNegRest || isLinuxRawXpadShape);
+        if (isTriggerCand && !st.confirmedCentered[i] && v <= -0.94 && Math.abs(v - pv) <= 0.015) {
+          if (!st.negRestSince[i]) st.negRestSince[i] = now;
+          if (st.base[i] > -0.65 && !st.sawPositive[i] && now - st.negRestSince[i] >= 450) {
+            st.base[i] = v;
+          }
+        } else {
+          st.negRestSince[i] = 0;
+        }
+      }
+      st.prev[i] = v;
     }
-    return base;
+    return st.base;
   }
 
   function resolveTesterPadMap(pad, uiMap, customized) {
@@ -205,16 +248,28 @@
   function getStickAxesValues(pad) {
     if (!pad || !pad.axes) return { lx: 0, ly: 0, rx: 0, ry: 0 };
     const rest = getPadRestAxes(pad);
-    const lx = typeof pad.axes[0] === "number" ? pad.axes[0] : 0;
-    const ly = typeof pad.axes[1] === "number" ? pad.axes[1] : 0;
-    const isXpadTriggerAxis2 = pad.axes.length >= 6 && (rest[2] ?? 0) <= -0.65;
-    const rx = isXpadTriggerAxis2
-      ? (typeof pad.axes[3] === "number" ? pad.axes[3] : 0)
-      : (typeof pad.axes[2] === "number" ? pad.axes[2] : 0);
-    const ry = isXpadTriggerAxis2
-      ? (typeof pad.axes[4] === "number" ? pad.axes[4] : 0)
-      : (typeof pad.axes[3] === "number" ? pad.axes[3] : 0);
-    return { lx, ly, rx, ry };
+    const axes = pad.axes;
+    const a = (idx) => (typeof axes[idx] === "number" && Number.isFinite(axes[idx]) ? axes[idx] : 0);
+    const b = (idx) => (typeof rest[idx] === "number" && Number.isFinite(rest[idx]) ? rest[idx] : 0);
+    const lx = a(0);
+    const ly = a(1);
+    if (pad.mapping === "standard" || pad._evdevOnly || axes.length <= 4) {
+      return { lx, ly, rx: a(2), ry: a(3) };
+    }
+    const b2Neg = b(2) <= -0.65;
+    const b3Neg = b(3) <= -0.65;
+    const b4Center = Math.abs(b(4)) < 0.65;
+    const b5Center = Math.abs(b(5)) < 0.65;
+    if (axes.length >= 6 && pad._protocol !== "dinput" && b2Neg && !b3Neg && b4Center) {
+      return { lx, ly, rx: a(3), ry: a(4) };
+    }
+    if (axes.length >= 6 && !b2Neg && b3Neg && b5Center) {
+      return { lx, ly, rx: a(2), ry: a(5) };
+    }
+    if (axes.length >= 6 && b2Neg && b3Neg && b4Center && b5Center) {
+      return { lx, ly, rx: a(4), ry: a(5) };
+    }
+    return { lx, ly, rx: a(2), ry: a(3) };
   }
 
   function decodeHatAxes9(hat, restVal) {
