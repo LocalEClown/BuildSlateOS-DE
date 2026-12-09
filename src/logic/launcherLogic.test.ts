@@ -16,9 +16,11 @@ import {
   computeFilterSlideDirection,
   computePostSplashMusicDelay,
   computeSplashHoldMs,
+  computeTriggerNormalizedValue,
   decodeAxisPairDpad,
   decodeHatSwitch,
   DEFAULT_GAMEPAD_MAP,
+  detectGamepadSignalTransition,
   getDefaultItemTabs,
   getSplashSoundPreset,
   filterSgdbAssets,
@@ -829,6 +831,58 @@ test('v0.4.5 multi-row tab moveTopTabToTarget, process token sanitization, Flath
   assert.equal(resolveRecentLaunchFocusIndex(reorderedShelf, 'witcher', 2), 0);
   assert.equal(resolveRecentLaunchFocusIndex(reorderedShelf, 'celeste', 0), 2);
 });
+
+test('v0.7.12 raw WebKitGTK gamepad mapping, -1/+1 trigger baselines, analog button squeeze, and signal detection', () => {
+  // Raw 17-button Xbox Series / DualSense / 8BitDo pad under Linux WebKitGTK (mapping: '') must NOT shift X/Y/LB/RB/LT/RT
+  const rawWebKitStandard = resolveEffectiveGamepadMap({ mapping: '', buttonsCount: 17, axesCount: 4 }, DEFAULT_GAMEPAD_MAP, false);
+  assert.equal(rawWebKitStandard.dockShortcut, 2);
+  assert.equal(rawWebKitStandard.grabAction, 3);
+  assert.equal(rawWebKitStandard.prevTab, 4);
+  assert.equal(rawWebKitStandard.nextTab, 5);
+  assert.equal(rawWebKitStandard.lt, 6);
+  assert.equal(rawWebKitStandard.rt, 7);
+  assert.equal(rawWebKitStandard.select, 8);
+  assert.equal(rawWebKitStandard.settings, 9);
+
+  // Raw Linux kernel xpad 11-button 6-axis or 8-axis with -1 resting trigger axes selects xpad trigger axes
+  const restXpadAxes = [0, 0, -1, 0, 0, -1, 0, 0];
+  const rawXpad = resolveEffectiveGamepadMap({ mapping: '', buttonsCount: 11, axesCount: 8 }, DEFAULT_GAMEPAD_MAP, false, restXpadAxes);
+  assert.equal(rawXpad.select, 6);
+  assert.equal(rawXpad.settings, 7);
+  assert.equal(rawXpad.lt, 'axis:2:+1');
+  assert.equal(rawXpad.rt, 'axis:5:+1');
+
+  // Trigger half-pull from -1.0 rest (-1.0 -> -0.15) is pressed with baseline, while rest (-1.0) is false
+  assert.equal(isGamepadBindingPressed([], [0, 0, -1, 0, 0, -1], 'axis:2:+1', restXpadAxes), false);
+  assert.equal(isGamepadBindingPressed([], [0, 0, -0.15, 0, 0, -1], 'axis:2:+1', restXpadAxes), true);
+  assert.equal(isGamepadBindingPressed([], [0, 0, -1, 0, 0, 0.25], 'axis:5:+1', restXpadAxes), true);
+
+  // Inverted trigger resting at +1.0 pulled toward -1.0
+  assert.equal(isGamepadBindingPressed([], [0, 0, 1, 0, 0, 0.1], 'trig:5:-1', [0, 0, 1, 0, 0, 1]), true);
+  assert.equal(isGamepadBindingPressed([], [0, 0, 1, 0, 0, 0.98], 'trig:5:-1', [0, 0, 1, 0, 0, 1]), false);
+
+  // Analog trigger button squeeze >= 0.28 registers cleanly even when .pressed is false
+  assert.equal(isGamepadBindingPressed([undefined, undefined, undefined, undefined, undefined, undefined, { pressed: false, value: 0.35 }], [], 6), true);
+  assert.equal(isGamepadBindingPressed([undefined, undefined, undefined, undefined, undefined, undefined, { pressed: false, value: 0.1 }], [], 6), false);
+
+  // Normalized 0..1 trigger meter values across centered, -1-rest, and +1-rest axes
+  assert.equal(computeTriggerNormalizedValue(-1, -1, 1), 0);
+  assert.equal(computeTriggerNormalizedValue(0, -1, 1), 0.5);
+  assert.equal(computeTriggerNormalizedValue(1, -1, 1), 1);
+  assert.equal(computeTriggerNormalizedValue(0, 1, -1), 0.5);
+  assert.equal(computeTriggerNormalizedValue(0.6, 0, 1), 0.6);
+
+  // Signal transition detection catches gradual trigger pull from -1.0 against armed baseline
+  assert.equal(isValidGamepadBinding('trig:2:+1'), true);
+  const armedBase = { buttons: [], hats: [], axes: [0, 0, -1, 0, 0, -1, 0, 0] };
+  const frameMid = { buttons: [], hats: [], axes: [0, 0, -0.35, 0, 0, -1, 0, 0] };
+  assert.equal(detectGamepadSignalTransition(armedBase, frameMid, armedBase), 'axis:2:+1');
+
+  // No false positive on resting -1 trigger axes when only button 2 is pressed
+  const btnOnly = { buttons: [2], hats: [], axes: [0, 0, -1, 0, 0, -1, 0, 0] };
+  assert.equal(detectGamepadSignalTransition(armedBase, btnOnly, armedBase), 2);
+});
+
 
 
 

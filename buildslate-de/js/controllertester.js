@@ -59,7 +59,9 @@
   let lastBoundAt = 0;
   let activePadIdx = 0;
   let focusKey = "ct-testmode";
-  let prevSignalsSnapshot = new Map(); // padIdx -> { buttons: Set<number>, hats: Set<string>, activeAxes: Set<string> }
+  let prevSignalsSnapshot = new Map(); // padIdx -> { buttons: Set<number>, hats: Set<string>, activeAxes: Set<string>, axes: number[] }
+  let armBaselineSnapshot = new Map(); // captured once on armListening so gradual pulls stay detectable
+  const padRestAxes = new Map(); // padIndex -> calibrated rest baseline per axis
   let kbDpad = { up: false, down: false, left: false, right: false };
   let kbListenerBound = false;
   let domCache = null;
@@ -85,7 +87,97 @@
   }
 
   function isBtnPressed(b) {
-    return Boolean(b && (b.pressed || (typeof b.value === "number" && b.value > 0.5)));
+    return Boolean(b && (b.pressed || (typeof b.value === "number" && b.value > 0.28)));
+  }
+
+  function getPadRestAxes(pad) {
+    if (!pad || !pad.axes) return [];
+    const axes = Array.from(pad.axes, (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0));
+    let base = padRestAxes.get(pad.index);
+    if (!base || base.length !== axes.length) {
+      base = axes.slice();
+      padRestAxes.set(pad.index, base);
+      return base;
+    }
+    for (let i = 0; i < axes.length; i++) {
+      const v = axes[i];
+      if (v <= -0.65 && base[i] > -0.65) base[i] = v;
+      else if (v >= 0.65 && base[i] < 0.65 && base[i] > 0.15) base[i] = v;
+      else if (Math.abs(v) < 0.2 && Math.abs(base[i]) > 0.65) {
+        // Trigger/axis settled back near centered 0
+        if (i < 2) base[i] = 0;
+      }
+    }
+    return base;
+  }
+
+  function resolveTesterPadMap(pad, uiMap, customized) {
+    const base = uiMap || {};
+    if (!pad || customized) return base;
+    const isRaw = !pad.mapping || pad.mapping !== "standard";
+    const btnCount = pad.buttons ? pad.buttons.length : 0;
+    const axisCount = pad.axes ? pad.axes.length : 0;
+    const rest = getPadRestAxes(pad);
+    const r2 = typeof rest[2] === "number" ? rest[2] : 0;
+    const r5 = typeof rest[5] === "number" ? rest[5] : 0;
+    if (isRaw && btnCount >= 10 && btnCount <= 12 && (axisCount >= 8 || (axisCount >= 6 && (r2 <= -0.65 || r5 <= -0.65)))) {
+      return Object.assign({}, base, {
+        select: 6,
+        settings: 7,
+        guide: 8,
+        lt: "axis:2:+1",
+        rt: "axis:5:+1",
+      });
+    }
+    return base;
+  }
+
+  function computeTriggerRatio(axisVal, restBase, sign = 1) {
+    const v = typeof axisVal === "number" && Number.isFinite(axisVal) ? axisVal : 0;
+    const base = typeof restBase === "number" && Number.isFinite(restBase) ? restBase : 0;
+    if (base <= -0.65 && sign > 0) return Math.max(0, Math.min(1, (v + 1) / 2));
+    if (base >= 0.65 && sign < 0) return Math.max(0, Math.min(1, (1 - v) / 2));
+    return Math.max(0, Math.min(1, sign > 0 ? v : -v));
+  }
+
+  function getTriggerStrengthForSpec(pad, spec, fallbackBtnIdx, fallbackAxisIdx) {
+    if (!pad) return 0;
+    const rest = getPadRestAxes(pad);
+    let val = 0;
+    if (typeof spec === "number") {
+      const b = pad.buttons[spec];
+      if (b) val = Math.max(val, b.pressed ? 1 : (typeof b.value === "number" ? b.value : 0));
+    } else if (typeof spec === "string") {
+      const am = spec.match(/^(?:axis|trig):(\d+):(\+1|-1)$/);
+      if (am) {
+        const ax = Number(am[1]);
+        const sign = am[2] === "+1" ? 1 : -1;
+        val = Math.max(val, computeTriggerRatio(pad.axes[ax], rest[ax], sign));
+      }
+    }
+    if (val < 0.02 && typeof fallbackBtnIdx === "number" && pad.buttons[fallbackBtnIdx]) {
+      const fb = pad.buttons[fallbackBtnIdx];
+      val = Math.max(val, fb.pressed ? 1 : (typeof fb.value === "number" ? fb.value : 0));
+    }
+    if (val < 0.02 && typeof fallbackAxisIdx === "number" && pad.axes.length > fallbackAxisIdx && (rest[fallbackAxisIdx] ?? 0) <= -0.65) {
+      val = Math.max(val, computeTriggerRatio(pad.axes[fallbackAxisIdx], rest[fallbackAxisIdx], 1));
+    }
+    return Math.max(0, Math.min(1, val));
+  }
+
+  function getStickAxesValues(pad) {
+    if (!pad || !pad.axes) return { lx: 0, ly: 0, rx: 0, ry: 0 };
+    const rest = getPadRestAxes(pad);
+    const lx = typeof pad.axes[0] === "number" ? pad.axes[0] : 0;
+    const ly = typeof pad.axes[1] === "number" ? pad.axes[1] : 0;
+    const isXpadTriggerAxis2 = pad.axes.length >= 6 && (rest[2] ?? 0) <= -0.65;
+    const rx = isXpadTriggerAxis2
+      ? (typeof pad.axes[3] === "number" ? pad.axes[3] : 0)
+      : (typeof pad.axes[2] === "number" ? pad.axes[2] : 0);
+    const ry = isXpadTriggerAxis2
+      ? (typeof pad.axes[4] === "number" ? pad.axes[4] : 0)
+      : (typeof pad.axes[3] === "number" ? pad.axes[3] : 0);
+    return { lx, ly, rx, ry };
   }
 
   function decodeHatAxes9(hat) {
@@ -136,12 +228,17 @@
       return isBtnPressed(pad.buttons[spec]);
     }
     if (typeof spec === "string") {
-      const am = spec.match(/^axis:(\d+):(\+1|-1)$/);
+      const am = spec.match(/^(?:axis|trig):(\d+):(\+1|-1)$/);
       if (am) {
         const ax = Number(am[1]);
         const sign = am[2] === "+1" ? 1 : -1;
         const val = pad.axes[ax];
-        return typeof val === "number" && Number.isFinite(val) && (sign > 0 ? val > 0.52 : val < -0.52);
+        if (typeof val !== "number" || !Number.isFinite(val)) return false;
+        const rest = getPadRestAxes(pad);
+        const base = typeof rest[ax] === "number" ? rest[ax] : 0;
+        if (sign > 0 && base <= -0.65) return val > -0.25;
+        if (sign < 0 && base >= 0.65) return val < 0.25;
+        return sign > 0 ? val > 0.52 : val < -0.52;
       }
       const hm = spec.match(/^hat:(\d+):(up|down|left|right)$/);
       if (hm) {
@@ -156,7 +253,7 @@
   function formatBindingSpec(spec) {
     if (typeof spec === "number") return "Button " + spec;
     if (typeof spec === "string") {
-      const am = spec.match(/^axis:(\d+):(\+1|-1)$/);
+      const am = spec.match(/^(?:axis|trig):(\d+):(\+1|-1)$/);
       if (am) return `Axis ${am[1]} (${am[2] === "+1" ? "+" : "-"})`;
       const hm = spec.match(/^hat:(\d+):(up|down|left|right)$/);
       if (hm) return `Axis ${hm[1]} Hat (${hm[2].toUpperCase()})`;
@@ -203,16 +300,19 @@
         else if (ax7 > 0.48) state.down = true;
       }
     } else if (pad.axes.length >= 6) {
-      // Some HID raw controllers report D-Pad on axes[4]/axes[5]
-      const ax4 = pad.axes[4];
-      const ax5 = pad.axes[5];
-      if (typeof ax4 === "number") {
-        if (ax4 < -0.52) state.left = true;
-        else if (ax4 > 0.52) state.right = true;
-      }
-      if (typeof ax5 === "number") {
-        if (ax5 < -0.52) state.up = true;
-        else if (ax5 > 0.52) state.down = true;
+      // Some HID raw controllers report D-Pad on axes[4]/axes[5] (only if centered at rest, not -1 resting trigger)
+      const rest = getPadRestAxes(pad);
+      if (Math.abs(rest[4] ?? 0) < 0.65 && Math.abs(rest[5] ?? 0) < 0.65) {
+        const ax4 = pad.axes[4];
+        const ax5 = pad.axes[5];
+        if (typeof ax4 === "number") {
+          if (ax4 < -0.52) state.left = true;
+          else if (ax4 > 0.52) state.right = true;
+        }
+        if (typeof ax5 === "number") {
+          if (ax5 < -0.52) state.up = true;
+          else if (ax5 > 0.52) state.down = true;
+        }
       }
     }
 
@@ -252,9 +352,11 @@
     if (p.axes.length >= 10 && decodeHatAxes9(p.axes[9]).length > 0) return true;
     if (p.axes.length === 9 && decodeHatAxes9(p.axes[8]).length > 0) return true;
     if (p.axes.length >= 8 && (Math.abs(p.axes[6] || 0) > 0.48 || Math.abs(p.axes[7] || 0) > 0.48)) return true;
-    if (p.axes.length >= 6 && p.axes.length < 8 && (Math.abs(p.axes[4] || 0) > 0.52 || Math.abs(p.axes[5] || 0) > 0.52)) return true;
-    for (let i = 0; i < Math.min(4, p.axes.length); i++) {
-      if (Math.abs(p.axes[i] || 0) > 0.48) return true;
+    const rest = getPadRestAxes(p);
+    for (let i = 0; i < Math.min(6, p.axes.length); i++) {
+      const v = typeof p.axes[i] === "number" ? p.axes[i] : 0;
+      const b = typeof rest[i] === "number" ? rest[i] : 0;
+      if (Math.abs(v - b) > 0.35) return true;
     }
     return false;
   }
@@ -285,15 +387,9 @@
       if (p.axes.length === 9) {
         decodeHatAxes9(p.axes[8]).forEach((dir) => hats.add("hat:8:" + dir));
       }
-      const activeAxes = new Set();
       const axes = Array.from(p.axes || [], (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0));
-      for (let i = 2; i < axes.length; i++) {
-        const val = axes[i];
-        const thr = (i === 6 || i === 7 || i === 4 || i === 5) ? 0.54 : 0.62;
-        if (val >= thr) activeAxes.add(`axis:${i}:+1`);
-        else if (val <= -thr) activeAxes.add(`axis:${i}:-1`);
-      }
-      map.set(idx, { buttons, hats, activeAxes, axes });
+      const restAxes = getPadRestAxes(p).slice();
+      map.set(idx, { buttons, hats, axes, restAxes });
     });
     return map;
   }
@@ -301,12 +397,15 @@
   function armListening(key) {
     listeningKey = key;
     listenArmedAt = performance.now();
-    prevSignalsSnapshot = snapshotSignalsByPad(getConnectedPads());
+    const snap = snapshotSignalsByPad(getConnectedPads());
+    prevSignalsSnapshot = snap;
+    armBaselineSnapshot = snap;
     render();
   }
 
   function cancelListening() {
     listeningKey = null;
+    armBaselineSnapshot = new Map();
     render();
   }
 
@@ -473,10 +572,12 @@
     const sheet = $("#ct-sheet");
     if (!modal || !sheet || !openState || !ctx) return;
     const ui = ctx.getUi();
-    const map = (ui.gamepad && ui.gamepad.map) || {};
+    const gpCfg = (ui && ui.gamepad) || {};
+    const rawMap = gpCfg.map || {};
 
     const pads = getConnectedPads();
     const activePad = pickDisplayPad(pads);
+    const map = resolveTesterPadMap(activePad, rawMap, Boolean(gpCfg.customized));
     const dpadState = extractMergedDpadSignals(pads, map);
 
     const btnCount = activePad ? activePad.buttons.length : 18;
@@ -509,10 +610,9 @@
       `;
     }).join("");
 
-    const lx = activePad && typeof activePad.axes[0] === "number" ? activePad.axes[0] : 0;
-    const ly = activePad && typeof activePad.axes[1] === "number" ? activePad.axes[1] : 0;
-    const rx = activePad && typeof activePad.axes[2] === "number" ? activePad.axes[2] : 0;
-    const ry = activePad && typeof activePad.axes[3] === "number" ? activePad.axes[3] : 0;
+    const { lx, ly, rx, ry } = getStickAxesValues(activePad);
+    const ltVal = getTriggerStrengthForSpec(activePad, map.lt, 6, 2);
+    const rtVal = getTriggerStrengthForSpec(activePad, map.rt, 7, 5);
 
     const mapHtml = BINDINGS.map((b) => {
       const spec = map[b.key];
@@ -536,13 +636,14 @@
           <h2>Controller Tester &amp; Input Mapper</h2>
           <p class="ct-sub">${activePad
             ? `${escapeHtml(activePad.id)} · ${escapeHtml(activePad.mapping || "raw evdev/hid")} mapping · ${activePad.buttons.length} buttons, ${activePad.axes.length} axes`
-            : "No controller signal detected yet — press any button or D-Pad on your controller"}</p>
+            : "No controller signal detected yet — press any button, trigger, or D-Pad on your controller"}</p>
         </div>
         <div class="ct-head-actions">
           <button type="button" id="ct-testmode-btn" class="ed-mini ${testMode ? "primary" : ""}" data-ct-focus="ct-testmode">
             ${testMode ? "Test Mode: ON (Blocking Nav)" : "Test Mode: OFF (Navigate)"}
           </button>
-          <button type="button" id="ct-preset-xbox-btn" class="ed-mini" data-ct-focus="ct-preset-xbox" title="Use Linux Raw Xbox evdev indices (B6=Select, B7=Start, Axes 6/7 D-Pad)">Linux Raw Xbox</button>
+          <button type="button" id="ct-preset-xbox-btn" class="ed-mini" data-ct-focus="ct-preset-xbox" title="Use Linux Raw Xbox evdev indices (B6=Select, B7=Start, Axes 2/5 Triggers, Axes 6/7 D-Pad)">Linux Raw Xbox</button>
+          <button type="button" id="ct-preset-hid-btn" class="ed-mini" data-ct-focus="ct-preset-hid" title="Use Android/HID Generic gap indices (B3=X, B4=Y, B6/7=LB/RB, B8/9=LT/RT)">HID Generic</button>
           <button type="button" id="ct-reset-btn" class="ed-mini" data-ct-focus="ct-reset">Reset Defaults</button>
           <button type="button" id="ct-close-btn" class="ed-mini" data-ct-focus="ct-close">Close</button>
         </div>
@@ -583,6 +684,23 @@
             </div>
           </div>
 
+          <div class="ct-triggers">
+            <div class="ct-trig-box">
+              <div class="ct-trig-head">
+                <span class="ct-trig-lbl">LT Trigger</span>
+                <span id="ct-trig-lt-val" class="ct-trig-val tabular">${Math.round(ltVal * 100)}%</span>
+              </div>
+              <div class="ct-trig-track"><div id="ct-trig-lt-fill" class="ct-trig-fill ${ltVal > 0.28 ? "active" : ""}" style="width:${(ltVal * 100).toFixed(1)}%"></div></div>
+            </div>
+            <div class="ct-trig-box">
+              <div class="ct-trig-head">
+                <span class="ct-trig-lbl">RT Trigger</span>
+                <span id="ct-trig-rt-val" class="ct-trig-val tabular">${Math.round(rtVal * 100)}%</span>
+              </div>
+              <div class="ct-trig-track"><div id="ct-trig-rt-fill" class="ct-trig-fill ${rtVal > 0.28 ? "active" : ""}" style="width:${(rtVal * 100).toFixed(1)}%"></div></div>
+            </div>
+          </div>
+
           <div class="ct-sub-heading">Raw Button Indices (0 – ${btnCount - 1})</div>
           <div id="ct-btn-grid" class="ct-btn-grid">${buttonsHtml}</div>
 
@@ -593,10 +711,10 @@
         <section class="ct-pane ct-map-pane" aria-label="Input remapping">
           <div class="ct-pane-title">Click-to-Rebind Actions</div>
           <p class="ct-map-note">${listeningKey
-            ? "Listening for next button, D-Pad direction, or hat/trigger axis… Press any control (Esc to cancel)."
+            ? "Listening for next button, trigger pull, D-Pad direction, or hat/axis… Press any control (Esc to cancel)."
             : (testMode
               ? "Test Mode is ON: menu navigation is paused so all controller inputs act as test signals. Click Test Mode OFF or hold B (2.0s) to return."
-              : "Navigate with controller/arrows and press A or click any action to rebind (buttons or D-Pad axes). Turn Test Mode ON above to test B/D-Pad freely.")}</p>
+              : "Navigate with controller/arrows and press A or click any action to rebind (buttons, analog triggers, or D-Pad axes). Turn Test Mode ON above to test B/D-Pad freely.")}</p>
           <div class="ct-map-list">${mapHtml}</div>
         </section>
       </div>
@@ -625,6 +743,10 @@
       dpLeft: $("#ct-dp-left"),
       dpRight: $("#ct-dp-right"),
       dpState: $("#ct-dpad-state"),
+      trigLtFill: $("#ct-trig-lt-fill"),
+      trigLtVal: $("#ct-trig-lt-val"),
+      trigRtFill: $("#ct-trig-rt-fill"),
+      trigRtVal: $("#ct-trig-rt-val"),
     };
 
     $("#ct-testmode-btn").onclick = () => {
@@ -633,6 +755,7 @@
       render();
     };
     $("#ct-preset-xbox-btn").onclick = () => applyPreset("linux-raw-xbox");
+    $("#ct-preset-hid-btn").onclick = () => applyPreset("hid-generic");
     $("#ct-close-btn").onclick = () => close();
     $("#ct-reset-btn").onclick = () => resetDefaults();
     sheet.querySelectorAll("[data-ct-bind]").forEach((btn) => {
@@ -647,37 +770,50 @@
     applyFocusRing();
   }
 
-  function detectNewBindingFromSnapshots(prevMap, curMap, pads) {
+  function detectNewBindingFromSnapshots(prevMap, curMap, baselineMap) {
     for (const [pIdx, cur] of curMap.entries()) {
-      const prev = prevMap.get(pIdx) || { buttons: new Set(), hats: new Set(), activeAxes: new Set(), axes: [] };
+      const prev = prevMap.get(pIdx) || { buttons: new Set(), hats: new Set(), axes: [], restAxes: [] };
+      const base = (baselineMap && baselineMap.get(pIdx)) || prev;
 
       // 1. Check newly pressed physical buttons (including D-Pad B12-B15 & analog triggers reporting as buttons)
       for (const btnIdx of cur.buttons) {
-        if (!prev.buttons.has(btnIdx)) return btnIdx;
+        if (!base.buttons.has(btnIdx) && !prev.buttons.has(btnIdx)) return btnIdx;
       }
 
       // 2. Check Axis 8 / Axis 9 hat switch transitions
       for (const hatSpec of cur.hats) {
-        if (!prev.hats.has(hatSpec)) return hatSpec;
+        if (!base.hats.has(hatSpec) && !prev.hats.has(hatSpec)) return hatSpec;
       }
 
-      // 3. Check raw D-Pad axes (Axes 6/7 & 4/5 first, then remaining non-stick axes + Axis 2/5 triggers)
+      // 3. Check raw D-Pad axes & trigger axes (Axes 6/7, 4/5, 2/3, 8+) using armed baseline
       const priorityAxes = [];
-      for (const idx of [6, 7, 4, 5]) {
+      for (const idx of [6, 7, 4, 5, 2, 3]) {
         if (idx < cur.axes.length) priorityAxes.push(idx);
       }
       for (let i = 8; i < cur.axes.length; i++) {
         if (i !== 9) priorityAxes.push(i);
       }
-      if (cur.axes.length > 2) priorityAxes.push(2);
 
+      const baseAxes = (base.axes && base.axes.length) ? base.axes : (cur.restAxes || []);
       for (const idx of priorityAxes) {
-        for (const sign of ["+1", "-1"]) {
-          const sig = `axis:${idx}:${sign}`;
-          if (cur.activeAxes.has(sig) && !prev.activeAxes.has(sig)) {
-            return sig;
-          }
+        const curVal = cur.axes[idx] ?? 0;
+        const prevVal = idx < prev.axes.length ? prev.axes[idx] : 0;
+        const baseVal = idx < baseAxes.length ? baseAxes[idx] : prevVal;
+
+        // Analog triggers resting near -1.0 -> pulled toward +1.0
+        if (baseVal <= -0.65) {
+          if (curVal - baseVal >= 0.55) return `axis:${idx}:+1`;
+          continue;
         }
+        // Inverted analog triggers resting near +1.0 -> pulled toward -1.0
+        if (baseVal >= 0.65) {
+          if (baseVal - curVal >= 0.55) return `axis:${idx}:-1`;
+          continue;
+        }
+
+        const thr = (idx === 6 || idx === 7 || idx === 4 || idx === 5) ? 0.54 : 0.62;
+        if (curVal >= thr && prevVal < thr && baseVal < thr) return `axis:${idx}:+1`;
+        if (curVal <= -thr && prevVal > -thr && baseVal > -thr) return `axis:${idx}:-1`;
       }
     }
     return null;
@@ -688,7 +824,8 @@
     const pads = getConnectedPads();
     const activePad = pickDisplayPad(pads);
     const ui = ctx ? ctx.getUi() : null;
-    const gmap = (ui && ui.gamepad && ui.gamepad.map) || {};
+    const gpCfg = (ui && ui.gamepad) || {};
+    const gmap = resolveTesterPadMap(activePad, gpCfg.map || {}, Boolean(gpCfg.customized));
 
     if (activePad) {
       if (!domCache || !domCache.btnGrid || domCache.btnCells.length !== activePad.buttons.length || domCache.axisRows.length !== Math.max(4, activePad.axes.length)) {
@@ -712,14 +849,23 @@
           if (entry.valEl) entry.valEl.textContent = val.toFixed(2);
         });
 
-        const lx = typeof activePad.axes[0] === "number" ? activePad.axes[0] : 0;
-        const ly = typeof activePad.axes[1] === "number" ? activePad.axes[1] : 0;
-        const rx = typeof activePad.axes[2] === "number" ? activePad.axes[2] : 0;
-        const ry = typeof activePad.axes[3] === "number" ? activePad.axes[3] : 0;
+        const { lx, ly, rx, ry } = getStickAxesValues(activePad);
+        const ltVal = getTriggerStrengthForSpec(activePad, gmap.lt, 6, 2);
+        const rtVal = getTriggerStrengthForSpec(activePad, gmap.rt, 7, 5);
         if (domCache.dotL) domCache.dotL.style.transform = `translate(${(lx * 34).toFixed(1)}px, ${(ly * 34).toFixed(1)}px)`;
         if (domCache.dotR) domCache.dotR.style.transform = `translate(${(rx * 34).toFixed(1)}px, ${(ry * 34).toFixed(1)}px)`;
         if (domCache.xyL) domCache.xyL.textContent = `${lx.toFixed(2)}, ${ly.toFixed(2)}`;
         if (domCache.xyR) domCache.xyR.textContent = `${rx.toFixed(2)}, ${ry.toFixed(2)}`;
+        if (domCache.trigLtFill) {
+          domCache.trigLtFill.style.width = `${(ltVal * 100).toFixed(1)}%`;
+          domCache.trigLtFill.classList.toggle("active", ltVal > 0.28);
+        }
+        if (domCache.trigLtVal) domCache.trigLtVal.textContent = `${Math.round(ltVal * 100)}%`;
+        if (domCache.trigRtFill) {
+          domCache.trigRtFill.style.width = `${(rtVal * 100).toFixed(1)}%`;
+          domCache.trigRtFill.classList.toggle("active", rtVal > 0.28);
+        }
+        if (domCache.trigRtVal) domCache.trigRtVal.textContent = `${Math.round(rtVal * 100)}%`;
       }
     }
 
@@ -737,9 +883,10 @@
 
     if (listeningKey && performance.now() - listenArmedAt > 140) {
       const currentMap = snapshotSignalsByPad(pads);
-      const detected = detectNewBindingFromSnapshots(prevSignalsSnapshot, currentMap, pads);
+      const detected = detectNewBindingFromSnapshots(prevSignalsSnapshot, currentMap, armBaselineSnapshot);
       prevSignalsSnapshot = currentMap;
       if (detected !== null) {
+        armBaselineSnapshot = new Map();
         applyBinding(listeningKey, detected);
       }
     }

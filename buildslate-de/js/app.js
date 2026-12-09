@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.11 application runtime */
+/* Main BuildSlateDE v0.7.12 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
 
@@ -6873,7 +6873,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.11";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.12";
     return {
       mode: "check",
       label: "System Update",
@@ -7840,12 +7840,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.11"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.11"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.12"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.12"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.11";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.12";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -7860,7 +7860,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.11"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.12"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -8283,7 +8283,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.11");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.12");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -9268,23 +9268,44 @@
   let oskLayoutPage = "alpha"; // "alpha" | "symbols"
   let oskReturnContext = null;
 
+  const padAxisBaselines = new Map();
+
+  function getPadAxisBaseline(pad) {
+    if (!pad || !pad.axes) return [];
+    const axes = Array.from(pad.axes, (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0));
+    let base = padAxisBaselines.get(pad.index);
+    if (!base || base.length !== axes.length) {
+      base = axes.slice();
+      padAxisBaselines.set(pad.index, base);
+      return base;
+    }
+    for (let i = 0; i < axes.length; i++) {
+      const v = axes[i];
+      if (v <= -0.65 && base[i] > -0.65) base[i] = v;
+      else if (v >= 0.65 && base[i] < 0.65 && base[i] > 0.15) base[i] = v;
+      else if (i < 2 && Math.abs(v) < 0.2 && Math.abs(base[i]) > 0.65) base[i] = 0;
+    }
+    return base;
+  }
+
   function isHidGenericPad(pad) {
     const gpMap = ui && ui.gamepad && ui.gamepad.map;
     if (gpMap && gpMap.dockShortcut === 3 && gpMap.grabAction === 4) return true;
-    if (!pad) return false;
-    const isRaw = !pad.mapping || pad.mapping !== "standard";
-    if (!isRaw || !pad.buttons) return false;
-    const idStr = String(pad.id || "").toLowerCase();
-    if (pad.buttons.length >= 15 && /045e.*(02fd|0b13|0b20)|2dc8|8bitdo|bluetooth|wireless|hid|gamepad/i.test(idStr)) {
-      return true;
-    }
     return false;
   }
 
   function isRawLinuxPad(pad) {
     if (!pad || isHidGenericPad(pad)) return false;
     const isRaw = !pad.mapping || pad.mapping !== "standard";
-    return isRaw && pad.buttons && pad.buttons.length >= 10 && pad.buttons.length <= 15 && pad.axes && pad.axes.length >= 6;
+    if (!isRaw || !pad.buttons || !pad.axes) return false;
+    const btnCount = pad.buttons.length;
+    if (btnCount < 10 || btnCount > 12) return false;
+    if (pad.axes.length >= 8) return true;
+    if (pad.axes.length >= 6) {
+      const base = getPadAxisBaseline(pad);
+      if ((base[2] ?? 0) <= -0.65 || (base[5] ?? 0) <= -0.65) return true;
+    }
+    return false;
   }
 
   function lookupMappedButtonName(btnIdx, pad, shortForm = false) {
@@ -9357,7 +9378,7 @@
     for (const p of pads) {
       if (!p || !p.buttons) continue;
       p.buttons.forEach((b, idx) => {
-        if (b && (b.pressed || b.value > 0.5)) oskListenBaseline.add(`${p.index}:${idx}`);
+        if (b && (b.pressed || b.value > 0.28)) oskListenBaseline.add(`${p.index}:${idx}`);
       });
     }
     toast("Press any controller button to bind (Esc cancels)");
@@ -13405,15 +13426,20 @@
     if (!pad || spec === undefined || spec === null) return false;
     if (typeof spec === "number") {
       const b = pad.buttons[spec];
-      return Boolean(b && (b.pressed || (typeof b.value === "number" && b.value > 0.5)));
+      return Boolean(b && (b.pressed || (typeof b.value === "number" && b.value > 0.28)));
     }
     if (typeof spec === "string") {
-      const am = spec.match(/^axis:(\d+):(\+1|-1)$/);
+      const am = spec.match(/^(?:axis|trig):(\d+):(\+1|-1)$/);
       if (am) {
         const ax = Number(am[1]);
         const sign = am[2] === "+1" ? 1 : -1;
         const val = pad.axes[ax];
-        return typeof val === "number" && Number.isFinite(val) && (sign > 0 ? val > 0.55 : val < -0.55);
+        if (typeof val !== "number" || !Number.isFinite(val)) return false;
+        const base = getPadAxisBaseline(pad);
+        const restVal = typeof base[ax] === "number" ? base[ax] : 0;
+        if (sign > 0 && restVal <= -0.65) return val > -0.25;
+        if (sign < 0 && restVal >= 0.65) return val < 0.25;
+        return sign > 0 ? val > 0.55 : val < -0.55;
       }
       const hm = spec.match(/^hat:(\d+):(up|down|left|right)$/);
       if (hm) {
@@ -13445,6 +13471,12 @@
     }
     if (isRawLinuxPad(pad)) {
       return Object.assign({}, base, { select: 6, settings: 7, guide: 8, l3: 9, sortCards: 10, r3: 10, lt: "axis:2:+1", rt: "axis:5:+1" });
+    }
+    if ((!pad.mapping || pad.mapping !== "standard") && pad.axes && pad.axes.length >= 6) {
+      const pBase = getPadAxisBaseline(pad);
+      if ((pBase[2] ?? 0) <= -0.65 && (pBase[5] ?? 0) <= -0.65) {
+        return Object.assign({}, base, { lt: "axis:2:+1", rt: "axis:5:+1" });
+      }
     }
     return base;
   }
@@ -13988,19 +14020,21 @@
       const btns = p.buttons || [];
       for (let i = 0; i < btns.length; i++) {
         const b = btns[i];
-        if (b && (b.pressed || (typeof b.value === "number" && b.value > 0.35))) {
+        if (b && (b.pressed || (typeof b.value === "number" && b.value > 0.28))) {
           anyMoved = true;
           break;
         }
       }
       const axes = p.axes || [];
+      const base = getPadAxisBaseline(p);
       const prevAxes = lastPadAxesSnapshot.get(p.index) || [];
       const currAxes = new Array(axes.length);
       for (let i = 0; i < axes.length; i++) {
         const v = typeof axes[i] === "number" && Number.isFinite(axes[i]) ? axes[i] : 0;
         currAxes[i] = v;
         if (!anyMoved) {
-          if (i < 4 && Math.abs(v) > 0.14) anyMoved = true;
+          const restVal = typeof base[i] === "number" ? base[i] : 0;
+          if (i < 6 && Math.abs(v - restVal) > 0.14) anyMoved = true;
           else if (prevAxes.length > i && Math.abs(v - prevAxes[i]) > 0.035) anyMoved = true;
         }
       }
@@ -14008,6 +14042,9 @@
     }
     for (const idx of Array.from(lastPadAxesSnapshot.keys())) {
       if (!seenIndices.has(idx)) lastPadAxesSnapshot.delete(idx);
+    }
+    for (const idx of Array.from(padAxisBaselines.keys())) {
+      if (!seenIndices.has(idx)) padAxisBaselines.delete(idx);
     }
     return anyMoved;
   }
@@ -14118,7 +14155,7 @@
           for (let bIdx = 0; bIdx < p.buttons.length; bIdx++) {
             const keyTag = `${p.index}:${bIdx}`;
             const b = p.buttons[bIdx];
-            const down = Boolean(b && (b.pressed || (typeof b.value === "number" && b.value > 0.55)));
+            const down = Boolean(b && (b.pressed || (typeof b.value === "number" && b.value > 0.28)));
             if (!down) {
               oskListenBaseline.delete(keyTag);
             } else if (!oskListenBaseline.has(keyTag)) {
@@ -14214,10 +14251,20 @@
             backPaddleDown = true;
           }
 
-          let rx = typeof p.axes[2] === "number" ? p.axes[2] : 0;
-          let ry = typeof p.axes[3] === "number" ? p.axes[3] : 0;
-          if (Math.abs(rx) < 0.05 && p.axes.length >= 5) rx = typeof p.axes[4] === "number" ? p.axes[4] : 0;
-          if (Math.abs(ry) < 0.05 && p.axes.length >= 6) ry = typeof p.axes[5] === "number" ? p.axes[5] : 0;
+          const padBase = getPadAxisBaseline(p);
+          const isXpadTriggerAxis2 = p.axes.length >= 6 && (padBase[2] ?? 0) <= -0.65;
+          let rx = isXpadTriggerAxis2
+            ? (typeof p.axes[3] === "number" ? p.axes[3] : 0)
+            : (typeof p.axes[2] === "number" ? p.axes[2] : 0);
+          let ry = isXpadTriggerAxis2
+            ? (typeof p.axes[4] === "number" ? p.axes[4] : 0)
+            : (typeof p.axes[3] === "number" ? p.axes[3] : 0);
+          if (!isXpadTriggerAxis2 && Math.abs(rx) < 0.05 && p.axes.length >= 5 && Math.abs(padBase[4] ?? 0) < 0.65) {
+            rx = typeof p.axes[4] === "number" ? p.axes[4] : 0;
+          }
+          if (!isXpadTriggerAxis2 && Math.abs(ry) < 0.05 && p.axes.length >= 6 && Math.abs(padBase[5] ?? 0) < 0.65) {
+            ry = typeof p.axes[5] === "number" ? p.axes[5] : 0;
+          }
           if (Math.hypot(rx, ry) > Math.hypot(rStickX, rStickY)) {
             rStickX = rx;
             rStickY = ry;
@@ -14230,10 +14277,13 @@
             lStickScrollY = ly;
           }
 
-          if (isBindingPressed(p, confirmSpec) || isBindingPressed(p, ltSpec)) {
+          const ltPressed = isBindingPressed(p, ltSpec) || (!gpCfg.customized && (padBase[2] ?? 0) <= -0.65 && (p.axes[2] ?? -1) > -0.25);
+          const rtPressed = isBindingPressed(p, rtSpec) || (!gpCfg.customized && (padBase[5] ?? 0) <= -0.65 && (p.axes[5] ?? -1) > -0.25);
+
+          if (isBindingPressed(p, confirmSpec) || ltPressed) {
             mouseClickBtnDown = true;
           }
-          if (isBindingPressed(p, rtSpec)) {
+          if (rtPressed) {
             mouseRightBtnDown = true;
           }
           if (isBindingPressed(p, backSpec)) {

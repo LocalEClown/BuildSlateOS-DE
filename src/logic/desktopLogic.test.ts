@@ -58,12 +58,12 @@ test('resolveActiveCompositor prefers labwc in Wayland auto mode and falls back 
 test('Wayland and X11 session desktop entries include valid FreeDesktop fields', () => {
   const wayland = buildWaylandSessionDesktopEntry('/usr/local/bin/buildslate-de-session');
   assert.match(wayland, /^\[Desktop Entry\]/m);
-  assert.match(wayland, /Name=BuildSlateDE \(v0\.7\.11 — Wayland\)/);
+  assert.match(wayland, /Name=BuildSlateDE \(v0\.7\.12 — Wayland\)/);
   assert.match(wayland, /Exec=\/usr\/local\/bin\/buildslate-de-session --wayland/);
   assert.match(wayland, /DesktopNames=BuildSlateDE;wlroots/);
 
   const x11 = buildX11SessionDesktopEntry('/usr/local/bin/buildslate-de-session');
-  assert.match(x11, /Name=BuildSlateDE \(v0\.7\.11 — X11 Fallback\)/);
+  assert.match(x11, /Name=BuildSlateDE \(v0\.7\.12 — X11 Fallback\)/);
   assert.match(x11, /Exec=\/usr\/local\/bin\/buildslate-de-session --x11/);
 });
 
@@ -246,9 +246,9 @@ test('isLauncherShellWindow & shouldMinimizeShellOnAppLaunch prevent black scree
 });
 
 test('compareSemverTags compares dotted version tags numerically', () => {
-  assert.equal(compareSemverTags('v0.7.11', '0.7.11'), 0);
-  assert.equal(compareSemverTags('v0.10.0', 'v0.7.11'), 1);
-  assert.equal(compareSemverTags('v0.6.2', 'v0.7.11'), -1);
+  assert.equal(compareSemverTags('v0.7.12', '0.7.12'), 0);
+  assert.equal(compareSemverTags('v0.10.0', 'v0.7.12'), 1);
+  assert.equal(compareSemverTags('v0.6.2', 'v0.7.12'), -1);
   assert.equal(compareSemverTags('v1.0.0', 'v0.9.9'), 1);
 });
 
@@ -303,22 +303,22 @@ test('pickUpdateReleaseAsset selects Linux tar.gz release asset or falls back cl
 });
 
 test('deriveUpdateCardState transitions Check Updates -> Install and Update with live progress bar', () => {
-  const idle = deriveUpdateCardState(null, null, '0.7.11');
+  const idle = deriveUpdateCardState(null, null, '0.7.12');
   assert.equal(idle.mode, 'check');
   assert.equal(idle.actionLabel, 'Check Updates');
   assert.equal(idle.progressPct, null);
   assert.equal(idle.disabled, false);
 
-  const checking = deriveUpdateCardState(null, { running: true, stage: 'checking', progressPct: 15 }, '0.7.11');
+  const checking = deriveUpdateCardState(null, { running: true, stage: 'checking', progressPct: 15 }, '0.7.12');
   assert.equal(checking.mode, 'busy');
   assert.equal(checking.actionLabel, 'Checking…');
   assert.equal(checking.progressPct, 15);
   assert.equal(checking.disabled, true);
 
   const found = deriveUpdateCardState(
-    { currentVersion: 'v0.7.11', latestVersion: 'v0.7.12', updateAvailable: true },
+    { currentVersion: 'v0.7.12', latestVersion: 'v0.7.13', updateAvailable: true },
     { ok: true, running: false, stage: 'checked' },
-    '0.7.11',
+    '0.7.12',
   );
   assert.equal(found.mode, 'install');
   assert.equal(found.actionLabel, 'Install and Update');
@@ -326,9 +326,9 @@ test('deriveUpdateCardState transitions Check Updates -> Install and Update with
   assert.equal(found.disabled, false);
 
   const downloading = deriveUpdateCardState(
-    { currentVersion: 'v0.7.11', latestVersion: 'v0.7.12', updateAvailable: true },
-    { ok: true, running: true, stage: 'downloading', progressPct: 44, latestVersion: 'v0.7.12' },
-    '0.7.11',
+    { currentVersion: 'v0.7.12', latestVersion: 'v0.7.13', updateAvailable: true },
+    { ok: true, running: true, stage: 'downloading', progressPct: 44, latestVersion: 'v0.7.13' },
+    '0.7.12',
   );
   assert.equal(downloading.mode, 'busy');
   assert.equal(downloading.actionLabel, 'Updating… 44%');

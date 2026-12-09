@@ -1136,27 +1136,53 @@ export function isValidGamepadBinding(val: unknown): val is GamepadBindingSpec {
     return true;
   }
   if (typeof val === 'string') {
-    return /^axis:\d+:(?:\+1|-1)$/.test(val) || /^hat:\d+:(?:up|down|left|right)$/.test(val);
+    return (
+      /^axis:\d+:(?:\+1|-1)$/.test(val)
+      || /^trig:\d+:(?:\+1|-1)$/.test(val)
+      || /^hat:\d+:(?:up|down|left|right)$/.test(val)
+    );
   }
   return false;
+}
+
+export function computeTriggerNormalizedValue(axisVal: number, restBase = 0, direction: 1 | -1 = 1): number {
+  const v = typeof axisVal === 'number' && Number.isFinite(axisVal) ? axisVal : 0;
+  const base = typeof restBase === 'number' && Number.isFinite(restBase) ? restBase : 0;
+  if (base <= -0.65 && direction > 0) {
+    return Math.max(0, Math.min(1, (v + 1) / 2));
+  }
+  if (base >= 0.65 && direction < 0) {
+    return Math.max(0, Math.min(1, (1 - v) / 2));
+  }
+  return Math.max(0, Math.min(1, direction > 0 ? v : -v));
 }
 
 export function isGamepadBindingPressed(
   buttons: ReadonlyArray<{ pressed?: boolean; value?: number } | undefined>,
   axes: ReadonlyArray<number | undefined>,
   spec: unknown,
+  restAxes?: ReadonlyArray<number | undefined>,
 ): boolean {
   if (typeof spec === 'number') {
     const b = buttons[spec];
-    return Boolean(b && (b.pressed || (typeof b.value === 'number' && b.value > 0.5)));
+    return Boolean(b && (b.pressed || (typeof b.value === 'number' && b.value > 0.28)));
   }
   if (typeof spec === 'string') {
-    const am = spec.match(/^axis:(\d+):(\+1|-1)$/);
+    const am = spec.match(/^(?:axis|trig):(\d+):(\+1|-1)$/);
     if (am) {
       const ax = Number(am[1]);
-      const sign = am[2] === '+1' ? 1 : -1;
+      const sign: 1 | -1 = am[2] === '+1' ? 1 : -1;
       const val = axes[ax];
-      return typeof val === 'number' && Number.isFinite(val) && (sign > 0 ? val > 0.55 : val < -0.55);
+      if (typeof val !== 'number' || !Number.isFinite(val)) return false;
+      const baseRaw = restAxes && restAxes[ax];
+      const base = typeof baseRaw === 'number' && Number.isFinite(baseRaw) ? baseRaw : 0;
+      if (sign > 0 && base <= -0.65) {
+        return val > -0.25;
+      }
+      if (sign < 0 && base >= 0.65) {
+        return val < 0.25;
+      }
+      return sign > 0 ? val > 0.55 : val < -0.55;
     }
     const hm = spec.match(/^hat:(\d+):(up|down|left|right)$/);
     if (hm) {
@@ -1166,6 +1192,62 @@ export function isGamepadBindingPressed(
     }
   }
   return false;
+}
+
+export interface GamepadSignalSnapshot {
+  buttons: number[];
+  hats: string[];
+  axes: number[];
+}
+
+export function detectGamepadSignalTransition(
+  prev: GamepadSignalSnapshot,
+  cur: GamepadSignalSnapshot,
+  baseline?: GamepadSignalSnapshot,
+): GamepadBindingSpec | null {
+  const baseBtns = new Set(baseline ? baseline.buttons : prev.buttons);
+  for (const btnIdx of cur.buttons) {
+    if (!baseBtns.has(btnIdx) && !prev.buttons.includes(btnIdx)) {
+      return btnIdx;
+    }
+  }
+
+  const baseHats = new Set(baseline ? baseline.hats : prev.hats);
+  for (const hatSpec of cur.hats) {
+    if (!baseHats.has(hatSpec) && !prev.hats.includes(hatSpec)) {
+      return hatSpec;
+    }
+  }
+
+  const priorityAxes: number[] = [];
+  for (const idx of [6, 7, 4, 5, 2, 3]) {
+    if (idx < cur.axes.length) priorityAxes.push(idx);
+  }
+  for (let i = 8; i < cur.axes.length; i++) {
+    if (i !== 9) priorityAxes.push(i);
+  }
+
+  const baseAxes = baseline ? baseline.axes : prev.axes;
+  for (const idx of priorityAxes) {
+    const curVal = cur.axes[idx] ?? 0;
+    const prevVal = prev.axes[idx] ?? 0;
+    const baseVal = idx < baseAxes.length ? (baseAxes[idx] ?? 0) : prevVal;
+
+    if (baseVal <= -0.65) {
+      if (curVal - baseVal >= 0.55) return `axis:${idx}:+1`;
+      continue;
+    }
+    if (baseVal >= 0.65) {
+      if (baseVal - curVal >= 0.55) return `axis:${idx}:-1`;
+      continue;
+    }
+
+    const thr = idx === 6 || idx === 7 || idx === 4 || idx === 5 ? 0.54 : 0.62;
+    if (curVal >= thr && prevVal < thr && baseVal < thr) return `axis:${idx}:+1`;
+    if (curVal <= -thr && prevVal > -thr && baseVal > -thr) return `axis:${idx}:-1`;
+  }
+
+  return null;
 }
 
 export function normalizeGamepadMap(raw?: Partial<GamepadButtonMap> & { backPaddle?: GamepadBindingSpec }): GamepadButtonMap {
@@ -1198,19 +1280,25 @@ export function resolveEffectiveGamepadMap(
   pad: { mapping?: string; buttonsCount?: number; axesCount?: number } | null | undefined,
   savedMap?: Partial<GamepadButtonMap>,
   customized = false,
+  restAxes?: ReadonlyArray<number | undefined>,
 ): GamepadButtonMap {
   const base = normalizeGamepadMap(savedMap);
   if (customized || !pad) return base;
   const isRaw = !pad.mapping || pad.mapping !== 'standard';
   const btnCount = Number(pad.buttonsCount || 0);
   const axisCount = Number(pad.axesCount || 0);
-  // Linux kernel xpad / raw Xbox evdev signature (10-12 buttons, >= 8 axes)
-  if (isRaw && btnCount >= 10 && btnCount <= 12 && axisCount >= 8) {
+  const r2 = restAxes && typeof restAxes[2] === 'number' ? restAxes[2] : 0;
+  const r5 = restAxes && typeof restAxes[5] === 'number' ? restAxes[5] : 0;
+  // Linux kernel xpad / raw Xbox evdev signature (10-12 buttons, >=8 axes or -1-resting triggers)
+  // Do NOT scramble >=13 button WebKitGTK raw pads into Android HID gap indices automatically.
+  if (isRaw && btnCount >= 10 && btnCount <= 12 && (axisCount >= 8 || (axisCount >= 6 && (r2 <= -0.65 || r5 <= -0.65)))) {
     return {
       ...base,
       select: 6,
       settings: 7,
       guide: 8,
+      lt: 'axis:2:+1',
+      rt: 'axis:5:+1',
     };
   }
   return base;
