@@ -44,7 +44,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeou
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.15"
+VERSION = "0.7.16"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "custom-launcher")
@@ -52,6 +52,12 @@ CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 MEDIA_DIR = os.path.join(CONFIG_DIR, "media")
 
 _LAUNCHER_BROWSER_PROC = None
+_OVERLAY_HOST_PROC = None
+_OVERLAY_HOST_BACKEND = "none"
+_OVERLAY_GUIDE_LAYER = False
+_OVERLAY_PROBE_DONE = False
+_OSD_BANNER_TEXT = ""
+_OSD_BANNER_UNTIL = 0.0
 _SERVER_PORT = 8777
 _SERVER_REF = None
 _MOUSE_MODE_ACTIVE = False
@@ -7343,6 +7349,9 @@ def _read_performance_telemetry():
         "hudEnabled": bool(phud.get("enabled", False)),
         "hudPosition": str(phud.get("position") or "top-right"),
         "hudLevel": str(phud.get("level") or "compact"),
+        "nativeOverlayActive": bool(_OVERLAY_HOST_PROC is not None and _OVERLAY_HOST_PROC.poll() is None),
+        "nativeOverlayBackend": str(_OVERLAY_HOST_BACKEND or "none"),
+        "guideLayerActive": bool(_OVERLAY_GUIDE_LAYER and _OVERLAY_HOST_PROC is not None and _OVERLAY_HOST_PROC.poll() is None),
         "runningGame": running_now,
         "activeGame": active_title,
     }
@@ -7909,6 +7918,7 @@ def _chmod_de_tree_exec(target_dir):
         "session/buildslate-de-session",
         "session/buildslate-de-inner",
         "session/buildslate-de-shell.py",
+        "session/buildslate-de-overlay.py",
     ):
         p = os.path.join(target_dir, rel)
         if os.path.isfile(p):
@@ -9066,12 +9076,16 @@ def _read_evdev_gamepad_meta(fd, ev_path):
         "xbox", "x-box", "microsoft", "8bitdo", "dualsense", "dualshock",
         "playstation", "nintendo", "switch", "pro controller", "gamepad",
         "controller", "joystick", "gamesir", "gulikit", "flydigi", "hori",
-        "razer", "powera", "steelseries", "steam", "valve",
+        "razer", "powera", "steelseries", "steam", "valve", "dinput",
+        "consumer control", "wireless", "bluetooth", "hid ",
     ))
-    if not pad_codes and not (not has_typing_keys and is_ctrl_consumer and _has_bit(0xAC)):
+    has_guide_key = _has_bit(0xAC) or _has_bit(0x16A)
+    if not pad_codes and not (not has_typing_keys and is_ctrl_consumer and has_guide_key):
         return None
     if _has_bit(0xAC) and (pad_codes or is_ctrl_consumer):
         pad_codes.append(0xAC)
+    if _has_bit(0x16A) and (pad_codes or is_ctrl_consumer):
+        pad_codes.append(0x16A)
 
     vendor = ""
     product = ""
@@ -9177,12 +9191,47 @@ def _resolve_linux_abs_axis_roles(present_codes):
     return roles
 
 
+def _sort_evdev_paths(paths, limit=128):
+    """Sort /dev/input/event* paths numerically so event3..event9 and event25+ are never truncated."""
+    def _ev_key(p):
+        m = re.search(r"(\d+)$", p)
+        return (int(m.group(1)) if m else 99999, p)
+    return sorted(paths or [], key=_ev_key)[:max(1, int(limit))]
+
+
+def _is_evdev_keyboard_device(fd, ev_path):
+    """Return True if /dev/input/eventN is a physical keyboard capable of global Super+G / Alt+Home shortcuts."""
+    name = ""
+    try:
+        nbuf = bytearray(128)
+        fcntl.ioctl(fd, _EVIOCGNAME_128, nbuf)
+        name = nbuf.split(b"\x00", 1)[0].decode("utf-8", "replace").strip()
+    except OSError:
+        return False
+    low = name.lower()
+    if any(k in low for k in ("buildslatede input bridge", "ydotool", "power button", "sleep button", "video bus", "lid switch", "pc speaker")):
+        return False
+    try:
+        kbuf = bytearray(96)
+        fcntl.ioctl(fd, _EVIOCGBIT_KEY_96, kbuf)
+    except OSError:
+        return False
+
+    def _has_bit(code):
+        return bool(kbuf[code // 8] & (1 << (code % 8)))
+
+    # Must have KEY_G (34) + (Super or Alt) OR KEY_HOMEPAGE (172) / KEY_GUIDE (362)
+    has_g_and_mod = _has_bit(34) and (_has_bit(125) or _has_bit(126) or _has_bit(56) or _has_bit(100))
+    has_home_key = _has_bit(172) or _has_bit(362)
+    return bool(has_g_and_mod or has_home_key)
+
+
 def _collect_gamepad_diagnostics():
     """Return kernel driver, protocol, xone availability, and paddle diagnostics."""
     xone_loaded = os.path.isdir("/sys/module/xone") or os.path.isdir("/sys/module/xone_gip")
     xpad_loaded = os.path.isdir("/sys/module/xpad")
     devices = []
-    for ev_path in sorted(glob.glob("/dev/input/event*"))[:24]:
+    for ev_path in _sort_evdev_paths(glob.glob("/dev/input/event*"), limit=128):
         fd = None
         try:
             fd = os.open(ev_path, os.O_RDONLY | os.O_NONBLOCK)
@@ -10048,9 +10097,9 @@ def _launcher_browser_pids():
             try:
                 with open("/proc/%s/cmdline" % pid_str, "rb") as f:
                     cmd = f.read(16384).replace(b"\x00", b" ").decode("utf-8", "replace")
-                if "webapp-profile" in cmd or "cloud-profile" in cmd:
+                if "webapp-profile" in cmd or "cloud-profile" in cmd or "buildslate-de-overlay.py" in cmd:
                     continue
-                if (browser_dir in cmd) or any(pt in cmd for pt in port_tokens):
+                if (browser_dir in cmd) or ("--class=buildslate-de-shell" in cmd) or any(pt in cmd for pt in port_tokens):
                     pids.add(pid_i)
             except OSError:
                 continue
@@ -10058,13 +10107,15 @@ def _launcher_browser_pids():
 
 
 def _is_launcher_window_meta(pid=0, title="", res_class="", res_name="", launcher_pids=None):
+    blob = ("%s %s %s" % (title or "", res_class or "", res_name or "")).lower()
+    if "performance hud" in blob or "buildslate-de-overlay" in blob or "org.buildslatede.overlay" in blob or "quick guide overlay" in blob:
+        return False
     try:
         pid_i = int(pid or 0)
     except (TypeError, ValueError):
         pid_i = 0
     if pid_i > 0 and launcher_pids and pid_i in launcher_pids:
         return True
-    blob = ("%s %s %s" % (title or "", res_class or "", res_name or "")).lower()
     return (
         "buildslatede" in blob
         or "buildslate de" in blob
@@ -10104,6 +10155,117 @@ def _signal_launcher_shell_layer(raise_window=True):
             except OSError:
                 pass
     return sent
+
+
+def _push_osd_banner(text, duration_s=1.8):
+    """Show a transient desktop-wide OSD text banner via the native overlay host."""
+    global _OSD_BANNER_TEXT, _OSD_BANNER_UNTIL
+    with _active_lock:
+        _OSD_BANNER_TEXT = str(text or "").strip()[:120]
+        _OSD_BANNER_UNTIL = time.monotonic() + max(0.5, float(duration_s or 1.8))
+    _sync_native_overlay_host(force_wake=True)
+
+
+def _pin_overlay_hud_kwin():
+    """On KDE Plasma 6/5 without gtk-layer-shell, pin the Performance HUD window above all fullscreen apps & games."""
+    js_pin = (
+        "var wins = workspace.windowList ? workspace.windowList() : workspace.clientList();\n"
+        "for (var i = 0; i < wins.length; i++) {\n"
+        "  var w = wins[i];\n"
+        "  var cap = String(w.caption || '').toLowerCase();\n"
+        "  var rcls = String(w.resourceClass || '').toLowerCase();\n"
+        "  var blob = cap + ' ' + rcls;\n"
+        "  if (blob.indexOf('performance hud') !== -1 || blob.indexOf('buildslate-de-overlay') !== -1 || blob.indexOf('org.buildslatede.overlay') !== -1) {\n"
+        "    try { w.keepAbove = true; } catch (e) {}\n"
+        "    try { w.onAllDesktops = true; } catch (e) {}\n"
+        "    try { w.skipTaskbar = true; } catch (e) {}\n"
+        "    try { w.skipPager = true; } catch (e) {}\n"
+        "    try { w.skipSwitcher = true; } catch (e) {}\n"
+        "  }\n"
+        "}\n"
+    )
+    _kwin_run_script(js_pin)
+
+
+def _sync_native_overlay_host(force_wake=False):
+    """Start, wake, or stop buildslate-de-overlay.py for always-on-top Performance HUD & Wayland Layer-Shell Guide."""
+    global _OVERLAY_HOST_PROC, _OVERLAY_HOST_BACKEND, _OVERLAY_GUIDE_LAYER, _OVERLAY_PROBE_DONE
+    if DRY_LAUNCH:
+        return False
+    overlay_script = os.path.join(APP_DIR, "session", "buildslate-de-overlay.py")
+    if not os.path.isfile(overlay_script):
+        return False
+    if not _OVERLAY_PROBE_DONE:
+        _OVERLAY_PROBE_DONE = True
+        try:
+            pr = subprocess.run(
+                [sys.executable, overlay_script, "--probe"],
+                capture_output=True, text=True, timeout=4.0,
+            )
+            if pr.returncode == 0 and (pr.stdout or "").strip().startswith("{"):
+                info = json.loads(pr.stdout.strip())
+                _OVERLAY_HOST_BACKEND = str(info.get("backend") or "none")
+                _OVERLAY_GUIDE_LAYER = bool(info.get("guideLayer"))
+        except Exception:
+            _OVERLAY_HOST_BACKEND = "none"
+            _OVERLAY_GUIDE_LAYER = False
+    if _OVERLAY_HOST_BACKEND == "none":
+        return False
+
+    cfg_ui = (load_config().get("ui") or {})
+    phud = cfg_ui.get("performanceHud") if isinstance(cfg_ui.get("performanceHud"), dict) else {}
+    hud_on = bool(phud.get("enabled", False))
+    with _active_lock:
+        osd_on = bool(_OSD_BANNER_TEXT and time.monotonic() < _OSD_BANNER_UNTIL)
+    want_running = hud_on or osd_on or _OVERLAY_GUIDE_LAYER
+
+    alive = _OVERLAY_HOST_PROC is not None and _OVERLAY_HOST_PROC.poll() is None
+    if want_running and not alive:
+        try:
+            url = "http://127.0.0.1:%d" % int(_SERVER_PORT or 8777)
+            _OVERLAY_HOST_PROC = subprocess.Popen(
+                [sys.executable, overlay_script, "--url", url],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            alive = True
+            log("Started native system overlay host [%s, guideLayer=%s]" % (_OVERLAY_HOST_BACKEND, _OVERLAY_GUIDE_LAYER))
+            if "layer-shell" not in _OVERLAY_HOST_BACKEND:
+                def _delayed_kwin_pin():
+                    time.sleep(0.9)
+                    _pin_overlay_hud_kwin()
+                threading.Thread(target=_delayed_kwin_pin, daemon=True).start()
+        except Exception as e:
+            log("Native overlay host start warning:", e)
+            return False
+    elif alive and force_wake:
+        try:
+            if hasattr(signal, "SIGUSR1"):
+                os.kill(_OVERLAY_HOST_PROC.pid, signal.SIGUSR1)
+            if hud_on and "layer-shell" not in _OVERLAY_HOST_BACKEND:
+                threading.Thread(target=_pin_overlay_hud_kwin, daemon=True).start()
+        except OSError:
+            pass
+    elif alive and not want_running:
+        _stop_native_overlay_host()
+        return False
+    return alive
+
+
+def _stop_native_overlay_host():
+    global _OVERLAY_HOST_PROC
+    proc = _OVERLAY_HOST_PROC
+    _OVERLAY_HOST_PROC = None
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=1.5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
 
 
 def _terminate_launcher_browsers():
@@ -10235,18 +10397,29 @@ def _kwin_run_script(js_source):
             if not sid_txt.isdigit():
                 return False
             script_id = sid_txt
-            subprocess.run([bin_path, "org.kde.KWin", "/" + script_id, "org.kde.kwin.Script.run"], capture_output=True, timeout=1.5)
+            # KWin 6 (Plasma 6) moved script objects to /Scripting/Script<id>; Plasma 5 used /<id>
+            ran_ok = False
+            for obj_path in ("/Scripting/Script" + script_id, "/" + script_id):
+                rr = subprocess.run([bin_path, "org.kde.KWin", obj_path, "org.kde.kwin.Script.run"], capture_output=True, text=True, timeout=1.5)
+                if rr.returncode == 0:
+                    ran_ok = True
+                    break
             subprocess.run([bin_path, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript", plugin_name], capture_output=True, timeout=1.5)
-            return True
+            return ran_ok
         else:
             r = subprocess.run([bin_path, "call", "--session", "--dest", "org.kde.KWin", "--object-path", "/Scripting", "--method", "org.kde.kwin.Scripting.loadScript", tmp_path, plugin_name], capture_output=True, text=True, timeout=1.8)
             m = re.search(r"(\d+)", r.stdout or "")
             if not m:
                 return False
             script_id = m.group(1)
-            subprocess.run([bin_path, "call", "--session", "--dest", "org.kde.KWin", "--object-path", "/" + script_id, "--method", "org.kde.kwin.Script.run"], capture_output=True, timeout=1.5)
+            ran_ok = False
+            for obj_path in ("/Scripting/Script" + script_id, "/" + script_id):
+                rr = subprocess.run([bin_path, "call", "--session", "--dest", "org.kde.KWin", "--object-path", obj_path, "--method", "org.kde.kwin.Script.run"], capture_output=True, text=True, timeout=1.5)
+                if rr.returncode == 0:
+                    ran_ok = True
+                    break
             subprocess.run([bin_path, "call", "--session", "--dest", "org.kde.KWin", "--object-path", "/Scripting", "--method", "org.kde.kwin.Scripting.unloadScript", plugin_name], capture_output=True, timeout=1.5)
-            return True
+            return ran_ok
     except Exception:
         return False
     finally:
@@ -10524,6 +10697,7 @@ def _minimize_launcher_window():
             "  var rcls = String(w.resourceClass || '').toLowerCase();\n"
             "  var rnam = String(w.resourceName || '').toLowerCase();\n"
             "  var blob = cap + ' ' + rcls + ' ' + rnam;\n"
+            "  if (blob.indexOf('performance hud') !== -1 || blob.indexOf('buildslate-de-overlay') !== -1 || blob.indexOf('org.buildslatede.overlay') !== -1) continue;\n"
             "  if (lpids.indexOf(Number(w.pid || 0)) !== -1 || blob.indexOf('buildslatede') !== -1 || blob.indexOf('buildslate-de-shell') !== -1 || blob.indexOf('org.buildslatede') !== -1 || blob.indexOf('couch launcher') !== -1) {\n"
             "    try { w.keepAbove = false; } catch (e) {}\n"
             "    try { w.fullScreen = false; } catch (e) {}\n"
@@ -10728,7 +10902,14 @@ def _set_launcher_layer(keep_above=False, focus=False, minimize=False):
             "var foc = %s;\n"
             "var minz = %s;\n"
             "var wins = workspace.windowList ? workspace.windowList() : workspace.clientList();\n"
+            "var isOverlayHud = function(w) {\n"
+            "  var cap = String(w.caption || '').toLowerCase();\n"
+            "  var rcls = String(w.resourceClass || '').toLowerCase();\n"
+            "  var blob = cap + ' ' + rcls;\n"
+            "  return blob.indexOf('performance hud') !== -1 || blob.indexOf('buildslate-de-overlay') !== -1 || blob.indexOf('org.buildslatede.overlay') !== -1;\n"
+            "};\n"
             "var isLauncher = function(w) {\n"
+            "  if (isOverlayHud(w)) return false;\n"
             "  var cap = String(w.caption || '').toLowerCase();\n"
             "  var rcls = String(w.resourceClass || '').toLowerCase();\n"
             "  var rnam = String(w.resourceName || '').toLowerCase();\n"
@@ -10738,6 +10919,10 @@ def _set_launcher_layer(keep_above=False, focus=False, minimize=False):
             "};\n"
             "for (var i = 0; i < wins.length; i++) {\n"
             "  var w = wins[i];\n"
+            "  if (isOverlayHud(w)) {\n"
+            "    try { w.keepAbove = true; w.onAllDesktops = true; w.skipTaskbar = true; } catch (e) {}\n"
+            "    continue;\n"
+            "  }\n"
             "  if (isLauncher(w)) {\n"
             "    if (minz) {\n"
             "      try { w.keepAbove = false; } catch (e) {}\n"
@@ -10746,6 +10931,7 @@ def _set_launcher_layer(keep_above=False, focus=False, minimize=False):
             "    } else {\n"
             "      try { w.minimized = false; } catch (e) {}\n"
             "      if (foc) {\n"
+            "        try { w.onAllDesktops = true; } catch (e) {}\n"
             "        try { w.fullScreen = true; } catch (e) {}\n"
             "        try { w.demandsAttention = false; } catch (e) {}\n"
             "      }\n"
@@ -11619,6 +11805,7 @@ def _show_desktop_mouse_osd(enabled):
     if DRY_LAUNCH:
         return
     label = "Virtual Mouse: ON" if enabled else "Virtual Mouse: OFF"
+    _push_osd_banner(label, duration_s=1.8)
     try:
         for qdbus in ("qdbus6", "qdbus", "qdbus-qt5"):
             if shutil.which(qdbus):
@@ -11636,6 +11823,53 @@ def _show_desktop_mouse_osd(enabled):
         pass
 
 
+def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.55):
+    """Toggle or set Quick Guide overlay state across Wayland Layer-Shell, KWin 6, labwc, and X11."""
+    global _GUIDE_TOGGLE_SEQ, _GUIDE_LAST_TOGGLE_TS, _LAST_FOREGROUND_WIN
+    now = time.monotonic()
+    if force_open is None and debounce_s > 0 and (now - _GUIDE_LAST_TOGGLE_TS < debounce_s):
+        with _active_lock:
+            return bool(_BRIDGE_STATE.get("guideOpen")), False
+    _GUIDE_LAST_TOGGLE_TS = now
+    with _active_lock:
+        if force_open is None:
+            next_open = not bool(_BRIDGE_STATE.get("guideOpen"))
+        else:
+            next_open = bool(force_open)
+        _GUIDE_TOGGLE_SEQ += 1
+        _BRIDGE_STATE["guideOpen"] = next_open
+
+    if DRY_LAUNCH:
+        return next_open, False
+
+    use_native_layer = bool(
+        _OVERLAY_GUIDE_LAYER
+        and _OVERLAY_HOST_PROC is not None
+        and _OVERLAY_HOST_PROC.poll() is None
+    )
+    focused_game = False
+    if next_open:
+        if use_native_layer:
+            _sync_native_overlay_host(force_wake=True)
+        else:
+            _minimize_steam_windows()
+            _set_launcher_layer(keep_above=True, focus=True)
+    else:
+        if use_native_layer:
+            try:
+                if hasattr(signal, "SIGUSR2"):
+                    os.kill(_OVERLAY_HOST_PROC.pid, signal.SIGUSR2)
+            except OSError:
+                pass
+        _set_launcher_layer(keep_above=False, focus=False)
+        if resume_game and (_has_active_launch_session() or _LAST_FOREGROUND_WIN):
+            _minimize_steam_windows()
+            _minimize_launcher_window()
+            focused_game = _focus_active_run_target()
+            _LAST_FOREGROUND_WIN = None
+    return next_open, focused_game
+
+
 def _js_select_exit_watcher():
     global _MOUSE_MODE_ACTIVE, _MOUSE_MODE_SEQ, _MOUSE_MODE_FORCE_SEQ, _GUIDE_TOGGLE_SEQ, _GUIDE_LAST_TOGGLE_TS, _LAST_FOREGROUND_WIN
     HOLD_SECONDS = 2.5
@@ -11646,7 +11880,9 @@ def _js_select_exit_watcher():
     CURSOR_TICK_S = 0.016
 
     fds = {}       # js_fd -> path
-    ev_fds = {}    # ev_fd -> path
+    ev_fds = {}    # ev_fd -> path (gamepads / controller consumer nodes)
+    kbd_fds = {}   # kbd_fd -> path (physical keyboards for global Super+G / Alt+Home)
+    kbd_held = set()
     ev_meta = {}   # ev_fd -> metadata from _read_evdev_gamepad_meta
     ev_btns = {}   # ev_fd -> {slot: float}
     ev_axes = {}   # ev_fd -> {role: raw_int}
@@ -11840,8 +12076,8 @@ def _js_select_exit_watcher():
                         btn_vals[fd] = {}
                     except OSError:
                         pass
-                existing_ev = set(ev_fds.values())
-                for evp in sorted(glob.glob("/dev/input/event*"))[:24]:
+                existing_ev = set(ev_fds.values()) | set(kbd_fds.values())
+                for evp in _sort_evdev_paths(glob.glob("/dev/input/event*"), limit=128):
                     if evp in existing_ev:
                         continue
                     fd = None
@@ -11853,6 +12089,8 @@ def _js_select_exit_watcher():
                             ev_meta[fd] = meta
                             ev_btns[fd] = {}
                             ev_axes[fd] = {}
+                        elif _is_evdev_keyboard_device(fd, evp):
+                            kbd_fds[fd] = evp
                         else:
                             os.close(fd)
                     except OSError:
@@ -11863,7 +12101,7 @@ def _js_select_exit_watcher():
                                 pass
                 _sync_live_pad_state(bp_mouse_active)
 
-            all_watch_fds = list(fds.keys()) + list(ev_fds.keys())
+            all_watch_fds = list(fds.keys()) + list(ev_fds.keys()) + list(kbd_fds.keys())
             if not all_watch_fds:
                 _sync_live_pad_state(bp_mouse_active)
                 if not bridge_keys_active and not bp_mouse_active:
@@ -11876,6 +12114,8 @@ def _js_select_exit_watcher():
             except (OSError, ValueError):
                 _close_js_fds(fds)
                 _close_js_fds(ev_fds)
+                _close_js_fds(kbd_fds)
+                kbd_held.clear()
                 ev_meta.clear()
                 ev_btns.clear()
                 ev_axes.clear()
@@ -11891,6 +12131,34 @@ def _js_select_exit_watcher():
 
             now = time.monotonic()
             for fd in readable:
+                if fd in kbd_fds:
+                    while True:
+                        try:
+                            chunk = os.read(fd, _INPUT_EVENT.size)
+                        except BlockingIOError:
+                            break
+                        except OSError:
+                            try:
+                                os.close(fd)
+                            except OSError:
+                                pass
+                            kbd_fds.pop(fd, None)
+                            break
+                        if not chunk or len(chunk) < _INPUT_EVENT.size:
+                            break
+                        _, _, ev_t, ev_c, ev_v = _INPUT_EVENT.unpack(chunk)
+                        if ev_t == _EV_KEY:
+                            if ev_v in (1, 2):
+                                kbd_held.add(ev_c)
+                            elif ev_v == 0:
+                                kbd_held.discard(ev_c)
+                            if ev_v == 1:
+                                has_super = (125 in kbd_held) or (126 in kbd_held)
+                                has_alt = (56 in kbd_held) or (100 in kbd_held)
+                                if ev_c in (0xAC, 0x16A) or (ev_c == 34 and has_super) or (ev_c == 102 and has_alt):
+                                    _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.55)
+                    continue
+
                 if fd in ev_fds:
                     em = ev_meta.get(fd, {})
                     ebmap = em.get("bmap", {})
@@ -11919,24 +12187,11 @@ def _js_select_exit_watcher():
                         _, _, ev_t, ev_c, ev_v = _INPUT_EVENT.unpack(chunk)
                         if ev_t == _EV_KEY:
                             slot = ebmap.get(ev_c)
-                            # Always handle hardware BTN_MODE (0x13c) or controller KEY_HOMEPAGE (0xac) even if slot wasn't customized
-                            is_ev_guide = (ev_c in (0x13C, 0xAC)) or (slot is not None and slot in action_btns.get("guideIndices", {16}))
+                            # Always handle hardware BTN_MODE (0x13c), KEY_HOMEPAGE (0xac), KEY_GUIDE (0x16a), or mapped guide slot
+                            is_ev_guide = (ev_c in (0x13C, 0xAC, 0x16A)) or (slot is not None and slot in action_btns.get("guideIndices", {16}))
                             if is_ev_guide and ev_v == 1:
-                                if (session_active or not DRY_LAUNCH) and (now - _GUIDE_LAST_TOGGLE_TS >= 0.65):
-                                    _GUIDE_LAST_TOGGLE_TS = now
-                                    with _active_lock:
-                                        _GUIDE_TOGGLE_SEQ += 1
-                                        next_open = not bool(_BRIDGE_STATE.get("guideOpen"))
-                                        _BRIDGE_STATE["guideOpen"] = next_open
-                                    if next_open:
-                                        _minimize_steam_windows()
-                                        _set_launcher_layer(keep_above=True, focus=True)
-                                    else:
-                                        _set_launcher_layer(keep_above=False, focus=False)
-                                        if _has_active_launch_session() or _LAST_FOREGROUND_WIN:
-                                            _minimize_launcher_window()
-                                            _focus_active_run_target()
-                                            _LAST_FOREGROUND_WIN = None
+                                if session_active or not DRY_LAUNCH:
+                                    _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.65)
 
                             if slot is not None and 0 <= slot < 32:
                                 ebvals[slot] = 1.0 if ev_v else 0.0
@@ -12019,21 +12274,8 @@ def _js_select_exit_watcher():
                         js_guide_hit = bool((not is_ph and w3c_idx == 16) or (btn_candidates & action_btns.get("guideIndices", {16})))
                         if js_guide_hit and not is_init and value:
                             # Debounced global Guide button (650ms) so evdev + js* + browser Gamepad API never double-toggle
-                            if (session_active or not DRY_LAUNCH) and (now - _GUIDE_LAST_TOGGLE_TS >= 0.65):
-                                _GUIDE_LAST_TOGGLE_TS = now
-                                with _active_lock:
-                                    _GUIDE_TOGGLE_SEQ += 1
-                                    next_open = not bool(_BRIDGE_STATE.get("guideOpen"))
-                                    _BRIDGE_STATE["guideOpen"] = next_open
-                                if next_open:
-                                    _minimize_steam_windows()
-                                    _set_launcher_layer(keep_above=True, focus=True)
-                                else:
-                                    _set_launcher_layer(keep_above=False, focus=False)
-                                    if _has_active_launch_session() or _LAST_FOREGROUND_WIN:
-                                        _minimize_launcher_window()
-                                        _focus_active_run_target()
-                                        _LAST_FOREGROUND_WIN = None
+                            if session_active or not DRY_LAUNCH:
+                                _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.65)
 
                         if (btn_candidates & select_indices) and not is_init:
                             key = (fd, number)
@@ -12723,6 +12965,8 @@ class Handler(BaseHTTPRequestHandler):
                 gopen = bool(_BRIDGE_STATE.get("guideOpen"))
                 mm_on = bool(_MOUSE_MODE_ACTIVE)
                 mm_seq = int(_MOUSE_MODE_SEQ)
+                osd_rem_ms = max(0, int((_OSD_BANNER_UNTIL - time.monotonic()) * 1000.0)) if _OSD_BANNER_TEXT else 0
+                osd_obj = {"text": _OSD_BANNER_TEXT, "expiresInMs": osd_rem_ms} if osd_rem_ms > 0 else None
             focused_tgt = _get_focused_launched_target(True) if _has_active_launch_session() else None
             return self._json(200, {
                 "ok": True,
@@ -12732,6 +12976,8 @@ class Handler(BaseHTTPRequestHandler):
                 "launchPhase": bphase,
                 "guideToggleSeq": gseq,
                 "guideOpen": gopen,
+                "nativeGuideLayer": bool(_OVERLAY_GUIDE_LAYER and _OVERLAY_HOST_PROC is not None and _OVERLAY_HOST_PROC.poll() is None),
+                "osdBanner": osd_obj,
                 "mouseModeActive": mm_on,
                 "mouseModeSeq": mm_seq,
                 "canExitFocused": bool(focused_tgt),
@@ -13281,6 +13527,7 @@ class Handler(BaseHTTPRequestHandler):
                         mhf.write("preset=%s\nposition=%s\n" % (lvl_val, pos_val))
             except Exception:
                 pass
+            _sync_native_overlay_host(force_wake=True)
             return self._json(200, _read_performance_telemetry())
 
         if path == "/api/system/power":
@@ -13500,27 +13747,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"ok": True, "message": "Imported & connected WireGuard VPN profile!", **st_vpn})
             return self._json(400, {"ok": False, "error": (r_imp.stderr or r_imp.stdout or "Import failed").strip()[:180], **st_vpn})
 
+        if path == "/api/system/guide-toggle":
+            resume_game = bool(req.get("resumeGame", True))
+            next_open, focused_game = _trigger_global_guide_toggle(force_open=None, resume_game=resume_game, debounce_s=0.35)
+            return self._json(200, {"ok": True, "open": next_open, "keepAbove": next_open, "focusedGame": focused_game})
+
         if path == "/api/system/guide-layer":
-            global _GUIDE_LAST_TOGGLE_TS, _LAST_FOREGROUND_WIN
             open_flag = bool(req.get("open"))
             resume_game = bool(req.get("resumeGame", True))
-            _GUIDE_LAST_TOGGLE_TS = time.monotonic()
-            with _active_lock:
-                _BRIDGE_STATE["guideOpen"] = open_flag
-            if open_flag:
-                if not DRY_LAUNCH:
-                    _minimize_steam_windows()
-                    _set_launcher_layer(keep_above=True, focus=True)
-                return self._json(200, {"ok": True, "open": True, "keepAbove": True})
-            focused_game = False
-            if not DRY_LAUNCH:
-                _set_launcher_layer(keep_above=False, focus=False)
-                if resume_game and (_has_active_launch_session() or _LAST_FOREGROUND_WIN):
-                    _minimize_steam_windows()
-                    _minimize_launcher_window()
-                    focused_game = _focus_active_run_target()
-                    _LAST_FOREGROUND_WIN = None
-            return self._json(200, {"ok": True, "open": False, "keepAbove": False, "focusedGame": focused_game})
+            next_open, focused_game = _trigger_global_guide_toggle(force_open=open_flag, resume_game=resume_game, debounce_s=0.0)
+            return self._json(200, {"ok": True, "open": next_open, "keepAbove": next_open, "focusedGame": focused_game})
 
         if path == "/api/system/focus":
             item_obj = lib.by_id(str(req.get("id") or "")) if req.get("id") else None
@@ -15233,7 +15469,7 @@ def install():
                     shutil.copy2(sp, os.path.join(s_dst, fn))
 
     os.chmod(os.path.join(dest, "launcher.py"), 0o755)
-    for ex in ("install-de.sh", "session/buildslate-de-session", "session/buildslate-de-inner", "session/buildslate-de-shell.py"):
+    for ex in ("install-de.sh", "session/buildslate-de-session", "session/buildslate-de-inner", "session/buildslate-de-shell.py", "session/buildslate-de-overlay.py"):
         ep = os.path.join(dest, ex)
         if os.path.isfile(ep):
             os.chmod(ep, 0o755)
@@ -15352,6 +15588,7 @@ def main():
 
     if not DRY_LAUNCH:
         _start_select_exit_watcher()
+        threading.Thread(target=_sync_native_overlay_host, daemon=True, name="overlay-host-boot").start()
     _start_flathub_warmup_async()
     _start_storefront_warmup_async(library)
 
@@ -15361,6 +15598,7 @@ def main():
             while True:
                 time.sleep(3600)
         except KeyboardInterrupt:
+            _stop_native_overlay_host()
             return 0
 
     candidates = shell_candidates(url, session_mode=bool(args.session))
@@ -15386,6 +15624,7 @@ def main():
                 continue
             break
     finally:
+        _stop_native_overlay_host()
         _LAUNCHER_BROWSER_PROC = None
         server.shutdown()
     return int(last_rc) if last_rc != 42 else 1

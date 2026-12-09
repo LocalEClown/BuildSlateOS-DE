@@ -6,6 +6,7 @@ import {
   buildCompositorFailoverChain,
   buildKscreenDoctorArgs,
   buildKwinGuideLayerScript,
+  buildKwinScriptObjectPaths,
   buildShellRendererOrder,
   buildWaylandSessionDesktopEntry,
   buildWlrRandrArgs,
@@ -14,6 +15,8 @@ import {
   computeEffectiveUiScale,
   decideInputPollSchedule,
   deriveUpdateCardState,
+  evaluateGlobalGuideKeyShortcut,
+  formatNativePerfOverlayChips,
   GUIDE_OVERLAY_Z_INDEX,
   isLauncherShellWindow,
   isValidBluetoothMac,
@@ -33,9 +36,11 @@ import {
   resolveUpdateTargetPlan,
   sanitizeGlassBlurPx,
   sanitizeWifiSsid,
+  selectNativeOverlayBackend,
   shouldFailoverSessionProcess,
   shouldMinimizeShellOnAppLaunch,
   shouldTriggerGuideOnEvdev,
+  sortEvdevEventPaths,
   stepControlCenterNav,
   verifyLockPin,
   type DesktopWindowItem,
@@ -63,12 +68,12 @@ test('resolveActiveCompositor prefers labwc in Wayland auto mode and falls back 
 test('Wayland and X11 session desktop entries include valid FreeDesktop fields', () => {
   const wayland = buildWaylandSessionDesktopEntry('/usr/local/bin/buildslate-de-session');
   assert.match(wayland, /^\[Desktop Entry\]/m);
-  assert.match(wayland, /Name=BuildSlateDE \(v0\.7\.15 — Wayland\)/);
+  assert.match(wayland, /Name=BuildSlateDE \(v0\.7\.16 — Wayland\)/);
   assert.match(wayland, /Exec=\/usr\/local\/bin\/buildslate-de-session --wayland/);
   assert.match(wayland, /DesktopNames=BuildSlateDE;wlroots/);
 
   const x11 = buildX11SessionDesktopEntry('/usr/local/bin/buildslate-de-session');
-  assert.match(x11, /Name=BuildSlateDE \(v0\.7\.15 — X11 Fallback\)/);
+  assert.match(x11, /Name=BuildSlateDE \(v0\.7\.16 — X11 Fallback\)/);
   assert.match(x11, /Exec=\/usr\/local\/bin\/buildslate-de-session --x11/);
 });
 
@@ -500,4 +505,52 @@ test('v0.7.14 Guide overlay evdev triggers, KWin fullscreen layer script, and Wa
   assert.deepEqual(labwcPlan, ['shell_signal', 'wlrctl', 'wmctrl']);
   assert.equal(GUIDE_OVERLAY_Z_INDEX > 10040 && GUIDE_OVERLAY_Z_INDEX < 10050, true);
 });
+
+test('v0.7.16 KWin 6 script paths, numeric evdev ordering, global Guide shortcuts, and native floating overlay backend', () => {
+  // KWin 6 moved script D-Bus objects to /Scripting/Script<id>, with Plasma 5 /<id> fallback
+  assert.deepEqual(buildKwinScriptObjectPaths('14'), ['/Scripting/Script14', '/14']);
+  assert.deepEqual(buildKwinScriptObjectPaths(''), []);
+
+  // Numeric evdev sort prevents lexicographical [:24] truncation of event3..event9 & event25+
+  const many = Array.from({ length: 34 }, (_, i) => `/dev/input/event${i}`).reverse();
+  const sorted = sortEvdevEventPaths(many);
+  assert.equal(sorted.length, 34);
+  assert.equal(sorted[0], '/dev/input/event0');
+  assert.equal(sorted[9], '/dev/input/event9');
+  assert.equal(sorted[33], '/dev/input/event33');
+
+  // Global evdev keyboard shortcuts (Super+G, Alt+Home, KEY_HOMEPAGE) work even while games have focus
+  assert.equal(evaluateGlobalGuideKeyShortcut(new Set([125]), 34, 1), true);
+  assert.equal(evaluateGlobalGuideKeyShortcut(new Set(), 34, 1), false);
+  assert.equal(evaluateGlobalGuideKeyShortcut(new Set([56]), 102, 1), true);
+  assert.equal(evaluateGlobalGuideKeyShortcut(new Set([125]), 34, 0), false);
+  assert.equal(evaluateGlobalGuideKeyShortcut(new Set(), 172, 1), true);
+
+  // Native floating overlay prefers Wayland layer-shell on Wayland and click-through GTK3/Qt on X11
+  assert.equal(
+    selectNativeOverlayBackend({ isWayland: true, hasGtk4: true, hasGtk4LayerShell: true, hasGtk3: true, hasGtk3LayerShell: true, hasQt6: true }),
+    'gtk4-layer-shell',
+  );
+  assert.equal(
+    selectNativeOverlayBackend({ isWayland: true, hasGtk4: true, hasGtk4LayerShell: false, hasGtk3: true, hasGtk3LayerShell: true, hasQt6: false }),
+    'gtk3-layer-shell',
+  );
+  assert.equal(
+    selectNativeOverlayBackend({ isWayland: false, hasGtk4: true, hasGtk4LayerShell: false, hasGtk3: true, hasGtk3LayerShell: false, hasQt6: true }),
+    'gtk3-x11',
+  );
+
+  // Native Performance HUD chips adapt cleanly when game FPS is absent vs present
+  const compactNoFps = formatNativePerfOverlayChips({ cpuPct: 24.6, gpuPct: 71.2, gpuTempC: 64, ramUsedGb: 10.2, ramTotalGb: 32, hudLevel: 'compact' });
+  assert.deepEqual(compactNoFps, [
+    { label: 'GPU', value: '71%', accent: true },
+    { label: 'CPU', value: '25%' },
+    { label: 'TEMP', value: '64°C' },
+  ]);
+  const detailedWithFps = formatNativePerfOverlayChips({ fps: 119.6, cpuPct: 30, gpuPct: 88, gpuTempC: 69, ramUsedGb: 12.4, ramTotalGb: 32, hudLevel: 'detailed' });
+  assert.equal(detailedWithFps[0].label, 'FPS');
+  assert.equal(detailedWithFps[0].value, '120');
+  assert.equal(detailedWithFps[detailedWithFps.length - 1].label, 'RAM');
+});
+
 

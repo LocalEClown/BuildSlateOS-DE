@@ -1,7 +1,7 @@
-COUCH DE v0.7.15  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.7.16  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click buildslate-de-v0.7.15-linux.tar.gz and choose "Extract here".
+1. Right-click buildslate-de-v0.7.16-linux.tar.gz and choose "Extract here".
 2. Open the extracted buildslate-de folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh
@@ -20,6 +20,12 @@ OPTION B: INSTALL AS A STANDALONE APP LAUNCHER (INSIDE KDE / GNOME)
 REQUIREMENTS
 - Wayland compositor (kwin_wayland, labwc, cage, or gamescope — auto-installed by install-de.sh)
 - WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
+- Optional native overlay layers: gtk4-layer-shell / gtk-layer-shell (auto-installed by install-de.sh) and mangohud.
+
+NEW IN v0.7.16 — TRUE SYSTEM-WIDE QUICK GUIDE & PERFORMANCE OVERLAY ABOVE ALL APPS & GAMES
+- Native Always-On-Top Overlay Host (`session/buildslate-de-overlay.py`): pins a click-through floating Performance Overlay HUD (FPS, frame time, CPU, GPU, temps, RAM) and OSD toast banners directly on the Wayland `LAYER_OVERLAY` (via `gtk4-layer-shell` / `gtk-layer-shell`), KDE Plasma 6 KWin keep-above layer, or X11 always-on-top window so the Performance HUD stays visible over every fullscreen app and game even while BuildSlateDE is minimized.
+- Transparent Layer-Shell Quick Guide Mode (`/?overlay=guide`): when `gtk4-layer-shell` + WebKitGTK 6.0 (or `gtk-layer-shell` + WebKit2 4.1) is available, pressing Guide renders the frosted Quick Guide Bar directly on `LAYER_OVERLAY` over the live game without minimizing or disturbing fullscreen windows.
+- Fixed KDE Plasma 6 KWin Scripting & evdev Input Bugs: updated KWin D-Bus script execution to invoke `/Scripting/Script<id>` (Plasma 6) with `/<id>` (Plasma 5) fallback so Guide raising/restoring works reliably on Fedora KDE & Plasma 6 Wayland; fixed lexicographic `/dev/input/event*` truncation with full numeric sorting (up to 128 devices); and added global evdev + labwc `Super+G` / `Alt+Home` keyboard Guide shortcuts that work while any app or game has focus.
 
 NEW IN v0.7.15 — DINPUT & XINPUT RIGHT JOYSTICK AXIS STABILITY FIX
 - Fixed Right Joystick Losing Up/Down After ~2 Seconds: replaced the one-way `-0.65` axis baseline latch in `app.js` and `controllertester.js` with a stateful baseline tracker that never confuses centered joystick axes pushed full left (`-1.0`) for Linux xpad `-1.0` resting triggers, and automatically recovers any axis that returns to center.

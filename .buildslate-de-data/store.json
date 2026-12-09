@@ -59,7 +59,7 @@
     "dockStorefronts": [],
     "showStorefrontUninstalled": false,
     "performanceHud": {
-      "enabled": false,
+      "enabled": true,
       "mangohud": true,
       "position": "top-right",
       "level": "compact"
@@ -160,10 +160,20 @@
         "dolphin",
         "pc_settings",
         "osk",
-        "music"
+        "music",
+        "fps_hud",
+        "game_mode",
+        "night_light",
+        "stay_awake",
+        "mic_mute",
+        "airplane_mode",
+        "dnd",
+        "touchpad",
+        "brightness_down",
+        "brightness_up"
       ],
       "customTiles": [],
-      "v050Seeded": false,
+      "v050Seeded": true,
       "customized": false
     },
     "audioAppAliases": {},

@@ -43,7 +43,7 @@ import {
 } from './src/logic/desktopLogic';
 
 const PORT = 3000;
-const APP_VERSION = '0.7.15';
+const APP_VERSION = '0.7.16';
 const ROOT = process.cwd();
 const LAUNCHER_DIR = path.resolve(ROOT, 'buildslate-de');
 const DEMO_ART_DIR = path.resolve(ROOT, 'public', 'demo-art');
@@ -1274,6 +1274,8 @@ app.get('/api/launch-status', (_req: Request, res: Response) => {
     launchPhase: phase,
     guideToggleSeq: previewGuideToggleSeq,
     guideOpen: previewGuideOpen,
+    nativeGuideLayer: false,
+    osdBanner: null,
     mouseModeActive: previewMouseModeActive,
     mouseModeSeq: previewMouseModeSeq,
     canExitFocused: Boolean(simulatedRun),
@@ -3380,11 +3382,15 @@ function buildPreviewPerformancePayload() {
     ramTotalGb: totalMemGb,
     ramPct: totalMemGb > 0 ? Math.round((usedMemGb / totalMemGb) * 100) : 0,
     mangohudInstalled: true,
+    mangohudAvailable: true,
     mangohudEnabled: perfCfg.mangohud !== false,
     hudEnabled: Boolean(perfCfg.enabled),
     position: perfCfg.position || 'top-right',
     level: normalizedLevel,
     activeTitle: simulatedRun?.title || '',
+    nativeOverlayActive: false,
+    nativeOverlayBackend: 'preview',
+    guideLayerActive: false,
   };
 }
 
@@ -4320,7 +4326,21 @@ app.post('/api/system/guide-layer', (req: Request, res: Response) => {
     ok: true,
     open: previewGuideOpen,
     keepAbove: previewGuideOpen,
+    nativeGuideLayer: false,
     focusedGame: Boolean(!previewGuideOpen && resumeGame && simulatedRun),
+  });
+});
+
+app.post('/api/system/guide-toggle', (req: Request, res: Response) => {
+  const body = req.body || {};
+  const nextOpen = typeof body.open === 'boolean' ? body.open : !previewGuideOpen;
+  previewGuideOpen = Boolean(nextOpen);
+  previewGuideToggleSeq += 1;
+  res.json({
+    ok: true,
+    open: previewGuideOpen,
+    guideToggleSeq: previewGuideToggleSeq,
+    nativeGuideLayer: false,
   });
 });
 

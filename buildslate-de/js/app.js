@@ -1,6 +1,16 @@
-/* Main BuildSlateDE v0.7.15 application runtime */
+/* Main BuildSlateDE v0.7.16 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
+  const IS_GUIDE_OVERLAY_ONLY = (() => {
+    try {
+      return new URLSearchParams(location.search).get("overlay") === "guide";
+    } catch (e) {
+      return false;
+    }
+  })();
+  if (IS_GUIDE_OVERLAY_ONLY && document.body) {
+    document.body.classList.add("guide-overlay-only");
+  }
 
   const FALLBACK_ITEMS = [
     { id: "hades", title: "Hades", type: "game", source: "Steam", color: "#9f1239", hltb: [22, 35, 95], launch: "steam://rungameid/1145360", logo: "https://cdn2.steamgriddb.com/logo/923cac285a4b2e03d3d618857c250eee.png" },
@@ -6455,8 +6465,8 @@
     if (liveGuidePollTimer) clearTimeout(liveGuidePollTimer);
     const tick = async () => {
       await syncLiveGuideNow();
-      const fast = Boolean(launchedSession) || (typeof document.hasFocus === "function" && !document.hasFocus());
-      liveGuidePollTimer = setTimeout(tick, fast ? 420 : 1400);
+      const fast = IS_GUIDE_OVERLAY_ONLY || Boolean(launchedSession) || (typeof document.hasFocus === "function" && !document.hasFocus());
+      liveGuidePollTimer = setTimeout(tick, IS_GUIDE_OVERLAY_ONLY ? 280 : (fast ? 420 : 1400));
     };
     tick();
   }
@@ -6917,7 +6927,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.15";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.16";
     return {
       mode: "check",
       label: "System Update",
@@ -7901,12 +7911,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.15"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.15"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.16"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.16"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.15";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.16";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -7921,7 +7931,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.15"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.16"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -8344,7 +8354,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.15");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.16");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -10009,7 +10019,9 @@
     const el = $("#perf-hud-overlay");
     if (!el) return;
     const cfg = ensurePerformanceHudConfig();
-    const show = Boolean(cfg.enabled);
+    const p = perfTelemetry || {};
+    const hideBecauseNative = Boolean(IS_GUIDE_OVERLAY_ONLY || p.nativeOverlayActive);
+    const show = Boolean(cfg.enabled) && !hideBecauseNative;
     el.classList.toggle("hidden", !show);
     el.classList.remove(
       "pos-top-left", "pos-top-center", "pos-top-right",
@@ -10017,8 +10029,6 @@
     );
     el.classList.add("pos-" + cfg.position);
     if (!show) return;
-
-    const p = perfTelemetry || {};
     const fps = p.fps !== undefined && p.fps !== null ? Math.round(Number(p.fps)) : "--";
     const ft = (p.frametimeMs ?? p.frameTimeMs) !== undefined && (p.frametimeMs ?? p.frameTimeMs) !== null
       ? Number(p.frametimeMs ?? p.frameTimeMs).toFixed(1)
@@ -10061,8 +10071,9 @@
     }
     const fpsEl = $("#perf-fps-val");
     if (fpsEl) fpsEl.textContent = p.fps !== undefined && p.fps !== null ? `${Math.round(Number(p.fps))} FPS` : "-- FPS";
+    const ftVal = p.frametimeMs ?? p.frameTimeMs;
     const ftEl = $("#perf-ft-val");
-    if (ftEl) ftEl.textContent = p.frametimeMs !== undefined && p.frametimeMs !== null ? `${Number(p.frametimeMs).toFixed(1)} ms frame` : "-- ms frame";
+    if (ftEl) ftEl.textContent = ftVal !== undefined && ftVal !== null ? `${Number(ftVal).toFixed(1)} ms frame` : "-- ms frame";
     const cpuEl = $("#perf-cpu-val");
     if (cpuEl) cpuEl.textContent = p.cpuPct !== undefined && p.cpuPct !== null ? `${Math.round(Number(p.cpuPct))}%` : "--%";
     const cpuTempEl = $("#perf-cpu-temp");
@@ -10092,9 +10103,15 @@
     }
     const mhNote = $("#perf-mangohud-note");
     if (mhNote) {
-      mhNote.textContent = p.mangohudAvailable === false
-        ? "MangoHud not detected on PATH — install mangohud to inject in-game Vulkan/OpenGL FPS counters. Floating system HUD still works."
+      const nativeLine = p.nativeOverlayActive
+        ? `System-wide floating HUD active (${p.nativeOverlayBackend || "native"}) — stays visible above all apps & games.`
+        : (p.nativeOverlayBackend && p.nativeOverlayBackend !== "none" && p.nativeOverlayBackend !== "preview"
+          ? `Native overlay ready (${p.nativeOverlayBackend}) — toggle Floating HUD On to pin above every app & game.`
+          : "In-window HUD active in preview; on Linux, BuildSlateDE pins a click-through floating HUD above all apps & games.");
+      const mhLine = (p.mangohudAvailable === false || p.mangohudInstalled === false)
+        ? "MangoHud not detected on PATH — install mangohud to inject in-game Vulkan/OpenGL FPS counters."
         : "MangoHud detected — automatically injected when launching supported Linux & Proton games.";
+      mhNote.textContent = `${nativeLine} ${mhLine}`;
     }
     const posSel = $("#perf-pos-select");
     if (posSel) posSel.value = cfg.position;
@@ -12154,7 +12171,7 @@
   /* ---------- Splash Screen ---------- */
   function runSplash() {
     const params = new URLSearchParams(location.search);
-    if (params.get("autostart") === "1") {
+    if (IS_GUIDE_OVERLAY_ONLY || params.get("autostart") === "1") {
       splashActive = false;
       window.LauncherAudio.notifySplashFinished();
       return;
@@ -15643,37 +15660,47 @@
     renderPerfHudOverlay();
     syncPerformancePolling();
     startLiveGuidePoller();
-    renderAll();
-    pollStorefrontInstallStatus();
-    autoPrefetchLibraryArtwork(false);
-    // Warm full Discover catalog silently in the background during startup & post-warmup
-    const ensureFullRegistryWarmup = async () => {
-      try {
-        const r = await fetch("/api/registry/warmup-status");
-        const j = r.ok ? await r.json().catch(() => null) : null;
-        if (j && j.done) {
-          await fetchRegistryCatalog("", { quiet: true, force: true });
-          return;
-        }
-      } catch (e) {}
-      setTimeout(ensureFullRegistryWarmup, 900);
-    };
-    setTimeout(() => {
-      fetchRegistryCatalog("", { quiet: true }).catch(() => {});
-      ensureFullRegistryWarmup();
-    }, 300);
-    setInterval(tickClock, 15000);
+    if (IS_GUIDE_OVERLAY_ONLY) {
+      document.body.classList.add("guide-overlay-only");
+      openGuide("main", { fromBackendSync: true });
+    } else {
+      renderAll();
+      pollStorefrontInstallStatus();
+      autoPrefetchLibraryArtwork(false);
+      // Warm full Discover catalog silently in the background during startup & post-warmup
+      const ensureFullRegistryWarmup = async () => {
+        try {
+          const r = await fetch("/api/registry/warmup-status");
+          const j = r.ok ? await r.json().catch(() => null) : null;
+          if (j && j.done) {
+            await fetchRegistryCatalog("", { quiet: true, force: true });
+            return;
+          }
+        } catch (e) {}
+        setTimeout(ensureFullRegistryWarmup, 900);
+      };
+      setTimeout(() => {
+        fetchRegistryCatalog("", { quiet: true }).catch(() => {});
+        ensureFullRegistryWarmup();
+      }, 300);
+      setInterval(tickClock, 15000);
+    }
     let resizeScaleTimer = null;
     window.addEventListener("resize", () => {
       if ((ui.uiScale || "auto") === "auto") {
         clearTimeout(resizeScaleTimer);
         resizeScaleTimer = setTimeout(() => {
           applyStyles();
-          positionTracks();
+          if (!IS_GUIDE_OVERLAY_ONLY) positionTracks();
         }, 80);
-      } else {
+      } else if (!IS_GUIDE_OVERLAY_ONLY) {
         positionTracks();
       }
+    });
+    window.addEventListener("focus", () => {
+      lastWindowFocusAt = performance.now();
+      syncLiveGuideNow();
+      wakeInputLoop("window-focus");
     });
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
@@ -15689,7 +15716,9 @@
     });
     initModalPerfObserver();
     runSplash();
-    setTimeout(() => checkSteamSilentConfigPrompt(false), 3200);
+    if (!IS_GUIDE_OVERLAY_ONLY) {
+      setTimeout(() => checkSteamSilentConfigPrompt(false), 3200);
+    }
     pollPad(performance.now());
   }
 

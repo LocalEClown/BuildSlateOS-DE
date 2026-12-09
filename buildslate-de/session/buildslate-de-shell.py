@@ -134,8 +134,7 @@ def run_webkit_gtk4(url: str, title: str, fullscreen: bool, dmabuf_disabled: boo
         win.present()
 
         win_state = {"minimized": False}
-        comp_low = os.environ.get("BUILDSLATE_DE_COMPOSITOR", os.environ.get("COUCH_DE_COMPOSITOR", "")).lower()
-        is_wayland = bool(os.environ.get("WAYLAND_DISPLAY")) and ("kwin" not in comp_low)
+        is_wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
 
         def _do_raise():
             was_min = win_state["minimized"]
@@ -269,8 +268,7 @@ def run_webkit_gtk3(url: str, title: str, fullscreen: bool, dmabuf_disabled: boo
         win.maximize()
 
     win_state = {"minimized": False}
-    comp_low = os.environ.get("BUILDSLATE_DE_COMPOSITOR", os.environ.get("COUCH_DE_COMPOSITOR", "")).lower()
-    is_wayland = bool(os.environ.get("WAYLAND_DISPLAY")) and ("kwin" not in comp_low)
+    is_wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
 
     def _do_raise_gtk3():
         was_min = win_state["minimized"]

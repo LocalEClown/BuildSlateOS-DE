@@ -95,7 +95,7 @@ export function buildWaylandSessionDesktopEntry(execPath = '/usr/local/bin/build
   const safeExec = execPath.replace(/[\r\n]/g, '').trim() || '/usr/local/bin/buildslate-de-session';
   return [
     '[Desktop Entry]',
-    'Name=BuildSlateDE (v0.7.15 — Wayland)',
+    'Name=BuildSlateDE (v0.7.16 — Wayland)',
     'Comment=Native 10-foot Linux gaming & living-room desktop environment',
     `Exec=${safeExec} --wayland`,
     `TryExec=${safeExec}`,
@@ -110,7 +110,7 @@ export function buildX11SessionDesktopEntry(execPath = '/usr/local/bin/buildslat
   const safeExec = execPath.replace(/[\r\n]/g, '').trim() || '/usr/local/bin/buildslate-de-session';
   return [
     '[Desktop Entry]',
-    'Name=BuildSlateDE (v0.7.15 — X11 Fallback)',
+    'Name=BuildSlateDE (v0.7.16 — X11 Fallback)',
     'Comment=Native 10-foot Linux desktop environment over X11/Openbox',
     `Exec=${safeExec} --x11`,
     `TryExec=${safeExec}`,
@@ -200,7 +200,7 @@ export function pushDesktopNotification(
 ): { list: DesktopNotification[]; shouldPopToast: boolean; created: DesktopNotification } {
   const created: DesktopNotification = {
     id: input.id || `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    app: String(input.app || 'BuildSlateDE (v0.7.15)').slice(0, 48),
+    app: String(input.app || 'BuildSlateDE (v0.7.16)').slice(0, 48),
     title: String(input.title || 'Notification').slice(0, 120),
     body: String(input.body || '').slice(0, 320),
     urgency: input.urgency === 'critical' || input.urgency === 'low' ? input.urgency : 'normal',
@@ -690,7 +690,7 @@ export function deriveUpdateCardState(
   updateStatus: UpdateRuntimeStatus | null | undefined,
   currentVersion: string,
 ): UpdateCardUiState {
-  const ver = String(currentVersion || '0.7.15').replace(/^v/i, '');
+  const ver = String(currentVersion || '0.7.16').replace(/^v/i, '');
   const curTag = `v${ver}`;
   const upd = updateInfo || null;
   const ust = updateStatus || null;
@@ -1000,4 +1000,124 @@ export function planGuideLayerBackends(input: GuideLayerPlanInput): GuideLayerBa
   }
   return Array.from(new Set(order));
 }
+
+export function buildKwinScriptObjectPaths(scriptId: string | number): string[] {
+  const clean = String(scriptId ?? '').trim().replace(/^\/+/, '');
+  if (!/^\d+$/.test(clean)) return [];
+  // KDE Plasma 6 / KWin 6 moved script objects to /Scripting/Script<id>; Plasma 5 used /<id>
+  return [`/Scripting/Script${clean}`, `/${clean}`];
+}
+
+export function sortEvdevEventPaths(paths: ReadonlyArray<string>, limit = 128): string[] {
+  const list = Array.from(paths || []).filter((p) => typeof p === 'string' && p.length > 0);
+  list.sort((a, b) => {
+    const ma = a.match(/(\d+)$/);
+    const mb = b.match(/(\d+)$/);
+    if (ma && mb) {
+      const na = parseInt(ma[1], 10);
+      const nb = parseInt(mb[1], 10);
+      if (na !== nb) return na - nb;
+    }
+    return a.localeCompare(b);
+  });
+  return list.slice(0, Math.max(1, limit));
+}
+
+export function evaluateGlobalGuideKeyShortcut(
+  heldKeys: ReadonlySet<number>,
+  code: number,
+  value: number,
+): boolean {
+  if (value !== 1) return false;
+  // Consumer Control Home/Guide keys always open Guide
+  if (code === 172 /* KEY_HOMEPAGE */ || code === 362 /* KEY_GUIDE */) {
+    return true;
+  }
+  const hasSuper = heldKeys.has(125 /* KEY_LEFTMETA */) || heldKeys.has(126 /* KEY_RIGHTMETA */);
+  const hasAlt = heldKeys.has(56 /* KEY_LEFTALT */) || heldKeys.has(100 /* KEY_RIGHTALT */);
+  // Super + G (KEY_G = 34)
+  if (code === 34 && hasSuper) return true;
+  // Alt + Home (KEY_HOME = 102)
+  if (code === 102 && hasAlt) return true;
+  return false;
+}
+
+export type NativeOverlayBackend =
+  | 'gtk4-layer-shell'
+  | 'gtk3-layer-shell'
+  | 'gtk3-x11'
+  | 'gtk4-window'
+  | 'qt6-overlay'
+  | 'none';
+
+export interface NativeOverlayCapabilities {
+  isWayland: boolean;
+  hasGtk4: boolean;
+  hasGtk4LayerShell: boolean;
+  hasGtk3: boolean;
+  hasGtk3LayerShell: boolean;
+  hasQt6: boolean;
+}
+
+export function selectNativeOverlayBackend(caps: NativeOverlayCapabilities): NativeOverlayBackend {
+  if (caps.isWayland) {
+    if (caps.hasGtk4 && caps.hasGtk4LayerShell) return 'gtk4-layer-shell';
+    if (caps.hasGtk3 && caps.hasGtk3LayerShell) return 'gtk3-layer-shell';
+    if (caps.hasQt6) return 'qt6-overlay';
+    if (caps.hasGtk4) return 'gtk4-window';
+    if (caps.hasGtk3) return 'gtk3-x11';
+    return 'none';
+  }
+  // X11: GTK3 supports native RGBA visual + input_shape_combine_region click-through + keep_above
+  if (caps.hasGtk3) return 'gtk3-x11';
+  if (caps.hasQt6) return 'qt6-overlay';
+  if (caps.hasGtk4) return 'gtk4-window';
+  return 'none';
+}
+
+export function formatNativePerfOverlayChips(telemetry: {
+  fps?: number | null;
+  frametimeMs?: number | null;
+  cpuPct?: number | null;
+  gpuPct?: number | null;
+  gpuTempC?: number | null;
+  cpuTempC?: number | null;
+  ramUsedGb?: number | null;
+  ramTotalGb?: number | null;
+  hudLevel?: string;
+}): Array<{ label: string; value: string; accent?: boolean }> {
+  const lvl = String(telemetry.hudLevel || 'compact').toLowerCase();
+  const fpsVal = typeof telemetry.fps === 'number' && Number.isFinite(telemetry.fps) && telemetry.fps > 0
+    ? Math.round(telemetry.fps)
+    : null;
+  const ftVal = typeof telemetry.frametimeMs === 'number' && Number.isFinite(telemetry.frametimeMs) && telemetry.frametimeMs > 0
+    ? telemetry.frametimeMs.toFixed(1)
+    : (fpsVal ? (1000 / fpsVal).toFixed(1) : null);
+  const cpu = `${Math.round(Number(telemetry.cpuPct || 0))}%`;
+  const gpu = `${Math.round(Number(telemetry.gpuPct || 0))}%`;
+  const tempRaw = Number(telemetry.gpuTempC || telemetry.cpuTempC || 0);
+  const temp = tempRaw > 0 ? `${Math.round(tempRaw)}°C` : null;
+  const ramUsed = Number(telemetry.ramUsedGb || 0);
+  const ramTotal = Number(telemetry.ramTotalGb || 0);
+  const ram = ramTotal > 0 ? `${ramUsed.toFixed(1)}/${ramTotal.toFixed(0)}G` : `${ramUsed.toFixed(1)}G`;
+
+  const chips: Array<{ label: string; value: string; accent?: boolean }> = [];
+  if (lvl === 'fps' || lvl === 'minimal') {
+    if (fpsVal !== null) {
+      chips.push({ label: 'FPS', value: String(fpsVal), accent: true });
+    } else {
+      chips.push({ label: 'GPU', value: gpu, accent: true });
+      chips.push({ label: 'CPU', value: cpu });
+    }
+    return chips;
+  }
+  if (fpsVal !== null) chips.push({ label: 'FPS', value: String(fpsVal), accent: true });
+  if (lvl === 'detailed' && ftVal !== null) chips.push({ label: 'FT', value: `${ftVal}ms` });
+  chips.push({ label: 'GPU', value: gpu, accent: fpsVal === null });
+  chips.push({ label: 'CPU', value: cpu });
+  if (temp) chips.push({ label: 'TEMP', value: temp });
+  if (lvl === 'detailed') chips.push({ label: 'RAM', value: ram });
+  return chips;
+}
+
 

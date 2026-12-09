@@ -2327,6 +2327,21 @@ body.launching-mode #dock {
 .guide-overlay.hidden {
   display: none !important;
 }
+html:has(body.guide-overlay-only),
+body.guide-overlay-only {
+  background: transparent !important;
+  background-color: transparent !important;
+  overflow: hidden !important;
+}
+body.guide-overlay-only > *:not(#guide-overlay):not(#osk-overlay):not(#power-modal):not(#toast) {
+  display: none !important;
+}
+body.guide-overlay-only .guide-overlay {
+  background: rgba(5, 7, 12, 0.34);
+}
+body.guide-overlay-only .guide-drawer {
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+}
 .guide-drawer {
   width: min(490px, 92vw);
   height: 100%;
@@ -5814,7 +5829,7 @@ body.settings-over-modal #settings2 {
 
 .perf-hud-overlay {
   position: fixed;
-  z-index: 10050;
+  z-index: 10040;
   pointer-events: none;
   display: inline-flex;
   align-items: center;
