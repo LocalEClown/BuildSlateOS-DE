@@ -95,7 +95,7 @@ export function buildWaylandSessionDesktopEntry(execPath = '/usr/local/bin/build
   const safeExec = execPath.replace(/[\r\n]/g, '').trim() || '/usr/local/bin/buildslate-de-session';
   return [
     '[Desktop Entry]',
-    'Name=BuildSlateDE (v0.7.13 — Wayland)',
+    'Name=BuildSlateDE (v0.7.14 — Wayland)',
     'Comment=Native 10-foot Linux gaming & living-room desktop environment',
     `Exec=${safeExec} --wayland`,
     `TryExec=${safeExec}`,
@@ -110,7 +110,7 @@ export function buildX11SessionDesktopEntry(execPath = '/usr/local/bin/buildslat
   const safeExec = execPath.replace(/[\r\n]/g, '').trim() || '/usr/local/bin/buildslate-de-session';
   return [
     '[Desktop Entry]',
-    'Name=BuildSlateDE (v0.7.13 — X11 Fallback)',
+    'Name=BuildSlateDE (v0.7.14 — X11 Fallback)',
     'Comment=Native 10-foot Linux desktop environment over X11/Openbox',
     `Exec=${safeExec} --x11`,
     `TryExec=${safeExec}`,
@@ -200,7 +200,7 @@ export function pushDesktopNotification(
 ): { list: DesktopNotification[]; shouldPopToast: boolean; created: DesktopNotification } {
   const created: DesktopNotification = {
     id: input.id || `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    app: String(input.app || 'BuildSlateDE (v0.7.13)').slice(0, 48),
+    app: String(input.app || 'BuildSlateDE (v0.7.14)').slice(0, 48),
     title: String(input.title || 'Notification').slice(0, 120),
     body: String(input.body || '').slice(0, 320),
     urgency: input.urgency === 'critical' || input.urgency === 'low' ? input.urgency : 'normal',
@@ -690,7 +690,7 @@ export function deriveUpdateCardState(
   updateStatus: UpdateRuntimeStatus | null | undefined,
   currentVersion: string,
 ): UpdateCardUiState {
-  const ver = String(currentVersion || '0.7.13').replace(/^v/i, '');
+  const ver = String(currentVersion || '0.7.14').replace(/^v/i, '');
   const curTag = `v${ver}`;
   const upd = updateInfo || null;
   const ust = updateStatus || null;
@@ -872,3 +872,132 @@ export function buildBackgroundFilterValue(bg: {
   }
   return `blur(${blur}px) brightness(${bright}%) contrast(${contrast}%)`;
 }
+
+export const GUIDE_OVERLAY_Z_INDEX = 10045;
+
+export interface GuideButtonSlotsInput {
+  customized?: boolean;
+  configuredGuide?: number;
+  hasBtnMode?: boolean;
+  conflictingPrimarySlots?: ReadonlyArray<number>;
+}
+
+export function resolveGuideButtonSlotSet(input: GuideButtonSlotsInput = {}): number[] {
+  const configured = Number.isInteger(input.configuredGuide) ? Number(input.configuredGuide) : 16;
+  const slots = new Set<number>();
+  if (configured >= 0 && configured < 32) {
+    slots.add(configured);
+  }
+  // Standard W3C/Linux BTN_MODE always maps to slot 16
+  slots.add(16);
+  // On uncustomized legacy DInput pads lacking BTN_MODE (0x13c), also watch slot 12
+  // unless slot 12 is already claimed by a conflicting primary navigation action.
+  const conflicts = new Set(input.conflictingPrimarySlots || []);
+  if (!input.customized && !input.hasBtnMode && !conflicts.has(12)) {
+    slots.add(12);
+  }
+  return Array.from(slots).sort((a, b) => a - b);
+}
+
+export function shouldTriggerGuideOnEvdev(input: {
+  code: number;
+  value: number;
+  mappedSlot: number | null;
+  guideSlots: ReadonlyArray<number>;
+}): boolean {
+  if (input.value !== 1) return false;
+  // Kernel BTN_MODE (0x13c) and Consumer Control KEY_HOMEPAGE (0xac = 172) are always Guide/Home
+  if (input.code === 0x13c || input.code === 0xac) return true;
+  return input.mappedSlot !== null && input.guideSlots.includes(input.mappedSlot);
+}
+
+export interface KwinLayerScriptInput {
+  launcherPids: ReadonlyArray<number>;
+  keepAbove: boolean;
+  focus: boolean;
+  minimize: boolean;
+}
+
+export function buildKwinGuideLayerScript(input: KwinLayerScriptInput): string {
+  const lpidsJson = JSON.stringify(Array.from(input.launcherPids || []));
+  const ka = input.keepAbove ? 'true' : 'false';
+  const foc = input.focus ? 'true' : 'false';
+  const minz = input.minimize ? 'true' : 'false';
+  return (
+    `var lpids = ${lpidsJson};\n`
+    + `var ka = ${ka};\n`
+    + `var foc = ${foc};\n`
+    + `var minz = ${minz};\n`
+    + `var wins = workspace.windowList ? workspace.windowList() : workspace.clientList();\n`
+    + `var isLauncher = function(w) {\n`
+    + `  var cap = String(w.caption || '').toLowerCase();\n`
+    + `  var rcls = String(w.resourceClass || '').toLowerCase();\n`
+    + `  var rnam = String(w.resourceName || '').toLowerCase();\n`
+    + `  var blob = cap + ' ' + rcls + ' ' + rnam;\n`
+    + `  if (lpids.indexOf(Number(w.pid || 0)) !== -1) return true;\n`
+    + `  return blob.indexOf('buildslatede') !== -1 || blob.indexOf('buildslate-de-shell') !== -1 || blob.indexOf('org.buildslatede') !== -1 || blob.indexOf('couch launcher') !== -1;\n`
+    + `};\n`
+    + `for (var i = 0; i < wins.length; i++) {\n`
+    + `  var w = wins[i];\n`
+    + `  if (isLauncher(w)) {\n`
+    + `    if (minz) {\n`
+    + `      try { w.keepAbove = false; } catch (e) {}\n`
+    + `      try { w.fullScreen = false; } catch (e) {}\n`
+    + `      try { w.minimized = true; } catch (e) {}\n`
+    + `    } else {\n`
+    + `      try { w.minimized = false; } catch (e) {}\n`
+    + `      if (foc) {\n`
+    + `        try { w.fullScreen = true; } catch (e) {}\n`
+    + `        try { w.demandsAttention = false; } catch (e) {}\n`
+    + `      }\n`
+    + `      try { if (ka) { w.keepAbove = false; } w.keepAbove = ka; } catch (e) {}\n`
+    + `      if (foc) {\n`
+    + `        try { workspace.activeWindow = w; } catch (e) {}\n`
+    + `      }\n`
+    + `    }\n`
+    + `  } else if (ka && foc && !minz) {\n`
+    + `    try { if (w.keepAbove) w.keepAbove = false; } catch (e) {}\n`
+    + `  }\n`
+    + `}\n`
+  );
+}
+
+export type GuideLayerBackend = 'shell_signal' | 'kwin' | 'kdotool' | 'wlrctl' | 'hyprctl' | 'swaymsg' | 'wmctrl' | 'xdotool';
+
+export interface GuideLayerPlanInput {
+  isWayland: boolean;
+  compositor?: string;
+  hasShellProc?: boolean;
+  hasKdotool?: boolean;
+  hasQdbus?: boolean;
+  hasWlrctl?: boolean;
+  hasHyprctl?: boolean;
+  hasSwaymsg?: boolean;
+  hasWmctrl?: boolean;
+  hasXdotool?: boolean;
+}
+
+export function planGuideLayerBackends(input: GuideLayerPlanInput): GuideLayerBackend[] {
+  const order: GuideLayerBackend[] = [];
+  const comp = String(input.compositor || '').toLowerCase();
+  // Always signal our native shell host directly (works on labwc, cage, kwin, sway, hyprland, X11)
+  if (input.hasShellProc) order.push('shell_signal');
+
+  if (input.isWayland) {
+    if (comp.includes('hypr') || input.hasHyprctl) order.push('hyprctl');
+    if (comp.includes('sway') || input.hasSwaymsg) order.push('swaymsg');
+    if (input.hasWlrctl) order.push('wlrctl');
+    if (input.hasKdotool) order.push('kdotool');
+    if (input.hasQdbus) order.push('kwin');
+    // XWayland fallback runs AFTER native Wayland tools (never short-circuiting them)
+    if (input.hasWmctrl) order.push('wmctrl');
+    if (input.hasXdotool) order.push('xdotool');
+  } else {
+    if (input.hasWmctrl) order.push('wmctrl');
+    if (input.hasXdotool) order.push('xdotool');
+    if (input.hasKdotool) order.push('kdotool');
+    if (input.hasQdbus) order.push('kwin');
+  }
+  return Array.from(new Set(order));
+}
+

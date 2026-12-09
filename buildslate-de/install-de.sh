@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# BuildSlateDE v0.7.13 — Native Linux Desktop Environment Installer
+# BuildSlateDE v0.7.14 — Native Linux Desktop Environment Installer
 # Installs BuildSlateDE as a real login-screen Wayland & X11 Desktop Environment
 # (SDDM / GDM / LightDM / Greetd) alongside your existing desktop (KDE/GNOME).
 # Hardened for Fedora SELinux, umask safety, GTK4/WebKit6, and Wayland-only systems.
@@ -54,27 +54,27 @@ install_packages() {
   echo "[1/4] Installing native Wayland compositor & desktop dependencies..."
   if command -v dnf >/dev/null 2>&1; then
     dnf install -y --skip-unavailable \
-      labwc wlr-randr brightnessctl udiskie ydotool \
+      labwc wlr-randr wlrctl brightnessctl udiskie ydotool \
       xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr \
       pipewire wireplumber pipewire-pulseaudio NetworkManager bluez \
       power-profiles-daemon python3-gobject gtk4 webkitgtk6.0 gtk3 webkit2gtk4.1 \
       openbox xsetroot xorg-x11-server-Xorg xorg-x11-xinit || true
   elif command -v pacman >/dev/null 2>&1; then
     pacman -Sy --needed --noconfirm \
-      labwc wlr-randr brightnessctl udiskie ydotool \
+      labwc wlr-randr wlrctl brightnessctl udiskie ydotool \
       xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr \
       pipewire wireplumber pipewire-pulse networkmanager bluez bluez-utils \
       power-profiles-daemon python-gobject webkitgtk-6.0 webkit2gtk-4.1 openbox xorg-xsetroot || true
   elif command -v apt-get >/dev/null 2>&1; then
     apt-get update -y || true
     apt-get install -y \
-      labwc wlr-randr brightnessctl udiskie ydotool \
+      labwc wlr-randr wlrctl brightnessctl udiskie ydotool \
       xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr \
       pipewire wireplumber network-manager bluez power-profiles-daemon \
       python3-gi gir1.2-webkit-6.0 gir1.2-webkit2-4.1 openbox x11-xserver-utils || true
   elif command -v zypper >/dev/null 2>&1; then
     zypper --non-interactive install --no-recommends \
-      labwc wlr-randr brightnessctl udiskie ydotool \
+      labwc wlr-randr wlrctl brightnessctl udiskie ydotool \
       xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr \
       pipewire wireplumber NetworkManager bluez power-profiles-daemon \
       python3-gobject typelib-1_0-WebKit-6_0 typelib-1_0-WebKit2-4_1 openbox xsetroot || true
@@ -162,6 +162,6 @@ fi
 echo ""
 "$SESSION_BIN" --check || true
 echo ""
-echo "BuildSlateDE v0.7.13 is now installed as a Native Linux Desktop Environment!"
+echo "BuildSlateDE v0.7.14 is now installed as a Native Linux Desktop Environment!"
 echo "Log out and choose 'BuildSlateDE (Wayland)' on your SDDM/GDM/LightDM login screen."
 echo "You can switch back to KDE Plasma or GNOME anytime from Power & Session -> Switch Desktop."

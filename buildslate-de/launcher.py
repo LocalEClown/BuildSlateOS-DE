@@ -44,7 +44,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeou
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.13"
+VERSION = "0.7.14"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "custom-launcher")
@@ -58,6 +58,7 @@ _MOUSE_MODE_ACTIVE = False
 _MOUSE_MODE_SEQ = 0
 _MOUSE_MODE_FORCE_SEQ = 0
 _GUIDE_LAST_TOGGLE_TS = 0.0
+_LAST_FOREGROUND_WIN = None
 _STEAMCMD_INSTALL_STATE = {"installing": False, "status": "", "error": ""}
 FONTS_DIR = os.path.join(CONFIG_DIR, "fonts")
 SOUNDS_DIR = os.path.join(CONFIG_DIR, "sounds")
@@ -9059,8 +9060,17 @@ def _read_evdev_gamepad_meta(fd, ev_path):
     for c in range(0x2C0, 0x2D0):
         if _has_bit(c):
             pad_codes.append(c)
-    if not pad_codes:
+    has_typing_keys = any(_has_bit(kc) for kc in range(0x1E, 0x33))  # KEY_A..KEY_M range
+    is_ctrl_consumer = any(k in low for k in (
+        "xbox", "x-box", "microsoft", "8bitdo", "dualsense", "dualshock",
+        "playstation", "nintendo", "switch", "pro controller", "gamepad",
+        "controller", "joystick", "gamesir", "gulikit", "flydigi", "hori",
+        "razer", "powera", "steelseries", "steam", "valve",
+    ))
+    if not pad_codes and not (not has_typing_keys and is_ctrl_consumer and _has_bit(0xAC)):
         return None
+    if _has_bit(0xAC) and (pad_codes or is_ctrl_consumer):
+        pad_codes.append(0xAC)
 
     vendor = ""
     product = ""
@@ -9077,7 +9087,9 @@ def _read_evdev_gamepad_meta(fd, ev_path):
     has_happy_1_4 = any(0x2C0 <= c <= 0x2C3 for c in pad_codes)
     ev_btn_map = {}
     for c in pad_codes:
-        if 0x2C4 <= c <= 0x2C7:
+        if c == 0xAC:  # KEY_HOMEPAGE on controller HID Consumer Control
+            ev_btn_map[c] = 16
+        elif 0x2C4 <= c <= 0x2C7:
             ev_btn_map[c] = (21 + (c - 0x2C4)) if has_happy_1_4 else (17 + (c - 0x2C4))
         elif c in _LINUX_BTN_TO_W3C:
             ev_btn_map[c] = _LINUX_BTN_TO_W3C[c]
@@ -9989,6 +10001,55 @@ def _launcher_browser_pids():
     return sorted(pids)
 
 
+def _is_launcher_window_meta(pid=0, title="", res_class="", res_name="", launcher_pids=None):
+    try:
+        pid_i = int(pid or 0)
+    except (TypeError, ValueError):
+        pid_i = 0
+    if pid_i > 0 and launcher_pids and pid_i in launcher_pids:
+        return True
+    blob = ("%s %s %s" % (title or "", res_class or "", res_name or "")).lower()
+    return (
+        "buildslatede" in blob
+        or "buildslate de" in blob
+        or "buildslate-de-shell" in blob
+        or "org.buildslatede" in blob
+        or "couch launcher" in blob
+        or "couch-de-shell" in blob
+        or "org.couchde" in blob
+    )
+
+
+def _signal_launcher_shell_layer(raise_window=True):
+    """Signal buildslate-de-shell.py host directly (SIGUSR1 raise/fullscreen, SIGUSR2 minimize/hide)."""
+    sig = getattr(signal, "SIGUSR1" if raise_window else "SIGUSR2", None)
+    if sig is None:
+        return False
+    sent = False
+    if _LAUNCHER_BROWSER_PROC is not None and _LAUNCHER_BROWSER_PROC.poll() is None:
+        try:
+            cmd_line = " ".join(str(x) for x in (_LAUNCHER_BROWSER_PROC.args or [])).lower()
+        except Exception:
+            cmd_line = ""
+        if "buildslate-de-shell.py" in cmd_line or not cmd_line:
+            try:
+                os.kill(_LAUNCHER_BROWSER_PROC.pid, sig)
+                sent = True
+            except OSError:
+                pass
+    if not sent:
+        for bpid in _launcher_browser_pids():
+            try:
+                with open("/proc/%d/cmdline" % bpid, "rb") as f:
+                    cmd = f.read(4096).replace(b"\x00", b" ").decode("utf-8", "replace").lower()
+                if "buildslate-de-shell.py" in cmd:
+                    os.kill(bpid, sig)
+                    sent = True
+            except OSError:
+                pass
+    return sent
+
+
 def _terminate_launcher_browsers():
     """Reliably close BuildSlateDE's kiosk/browser window across Chromium, Firefox, and Flatpak."""
     pids = _launcher_browser_pids()
@@ -10013,7 +10074,10 @@ def _terminate_launcher_browsers():
             "for (var i = 0; i < wins.length; i++) {\n"
             "  var w = wins[i];\n"
             "  var cap = String(w.caption || '').toLowerCase();\n"
-            "  if (lpids.indexOf(Number(w.pid || 0)) !== -1 || cap.indexOf('couch launcher') !== -1) {\n"
+            "  var rcls = String(w.resourceClass || '').toLowerCase();\n"
+            "  var rnam = String(w.resourceName || '').toLowerCase();\n"
+            "  var blob = cap + ' ' + rcls + ' ' + rnam;\n"
+            "  if (lpids.indexOf(Number(w.pid || 0)) !== -1 || blob.indexOf('buildslatede') !== -1 || blob.indexOf('buildslate-de-shell') !== -1 || blob.indexOf('couch launcher') !== -1) {\n"
             "    try { w.closeWindow(); } catch (e) {}\n"
             "  }\n"
             "}\n"
@@ -10064,9 +10128,7 @@ def _kdotool_find_windows(tokens=None, pids=None, exclude_pids=None, allow_launc
                 seen.add(wid)
                 wpid, wname = _kdotool_window_info(wid)
                 if not allow_launcher:
-                    if wpid and wpid in excl:
-                        continue
-                    if "couch launcher" in wname.lower():
+                    if _is_launcher_window_meta(pid=wpid, title=wname, launcher_pids=excl):
                         continue
                 found.append((wid, wpid, wname))
         except Exception:
@@ -10193,7 +10255,7 @@ def _kwin_list_clients():
 def _focus_window_by_query(title="", pid=None, tokens=None):
     t = str(title or "").strip()
     pid_s = str(pid).strip() if pid else ""
-    allow_launcher = "couch launcher" in t.lower()
+    allow_launcher = _is_launcher_window_meta(title=t)
     browser_pids = set() if allow_launcher else (set(_launcher_browser_pids()) | {os.getpid(), os.getppid()})
     search_tokens = []
     seen_tok = set()
@@ -10233,7 +10295,7 @@ def _focus_window_by_query(title="", pid=None, tokens=None):
                 wid, wpid_s, wclass, wtitle = parts[0], parts[2], parts[3].lower(), parts[5].strip()
                 wpid = int(wpid_s) if wpid_s.isdigit() else 0
                 if not allow_launcher:
-                    if wpid in browser_pids or "couch launcher" in wtitle.lower():
+                    if _is_launcher_window_meta(pid=wpid, title=wtitle, res_class=wclass, launcher_pids=browser_pids):
                         continue
                 if pid_list and wpid in pid_list:
                     best_wid = wid
@@ -10267,10 +10329,9 @@ def _focus_window_by_query(title="", pid=None, tokens=None):
                                 continue
                             if not allow_launcher:
                                 rn = subprocess.run(["xdotool", "getwindowname", w], capture_output=True, text=True, timeout=1.5)
-                                if "couch launcher" in (rn.stdout or "").lower():
-                                    continue
                                 rp = subprocess.run(["xdotool", "getwindowpid", w], capture_output=True, text=True, timeout=1.5)
-                                if (rp.stdout or "").strip().isdigit() and int((rp.stdout or "").strip()) in browser_pids:
+                                rpid_val = int((rp.stdout or "").strip()) if (rp.stdout or "").strip().isdigit() else 0
+                                if _is_launcher_window_meta(pid=rpid_val, title=(rn.stdout or ""), launcher_pids=browser_pids):
                                     continue
                             if not only_vis:
                                 subprocess.run(["xdotool", "windowmap", w], capture_output=True, timeout=1.5)
@@ -10288,7 +10349,7 @@ def _focus_window_by_query(title="", pid=None, tokens=None):
             rnam = (cl.get("resName") or "").lower()
             comp_blob = re.sub(r"[^a-z0-9]+", "", cap + " " + rcls + " " + rnam)
             if not allow_launcher:
-                if (cpid and cpid in browser_pids) or "couch launcher" in cap:
+                if _is_launcher_window_meta(pid=cpid, title=cap, res_class=rcls, res_name=rnam, launcher_pids=browser_pids):
                     continue
             if pid_list and cpid in pid_list:
                 matched_client = cl
@@ -10313,7 +10374,8 @@ def _focus_window_by_query(title="", pid=None, tokens=None):
                 "  var rnam = String(w.resourceName || '').toLowerCase();\n"
                 "  var comp = (cap + rcls + rnam).replace(/[^a-z0-9]+/g, '');\n"
                 "  var wpid = Number(w.pid || 0);\n"
-                "  if (!allowLauncher && (cap.indexOf('couch launcher') !== -1 || excl.indexOf(wpid) !== -1)) continue;\n"
+                "  var isL = excl.indexOf(wpid) !== -1 || comp.indexOf('buildslatede') !== -1 || rcls.indexOf('buildslate-de-shell') !== -1 || cap.indexOf('couch launcher') !== -1;\n"
+                "  if (!allowLauncher && isL) continue;\n"
                 "  var hit = pids.indexOf(wpid) !== -1;\n"
                 "  if (!hit) { for (var j = 0; j < toks.length; j++) { var tk = toks[j]; if (cap.indexOf(tk) !== -1 || rcls.indexOf(tk) !== -1 || rnam.indexOf(tk) !== -1 || comp.indexOf(tk) !== -1) { hit = true; break; } } }\n"
                 "  if (hit) { w.minimized = false; workspace.activeWindow = w; break; }\n"
@@ -10330,51 +10392,72 @@ def _focus_window_by_query(title="", pid=None, tokens=None):
 
 def _minimize_launcher_window():
     launcher_pids = _launcher_browser_pids()
-    did = False
+    lpid_set = set(launcher_pids)
+    did = _signal_launcher_shell_layer(raise_window=False)
+    is_wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
     try:
+        if shutil.which("wlrctl"):
+            for pred in ("app_id:org.buildslatede.shell", "app_id:buildslate-de-shell", "title:BuildSlateDE"):
+                r = subprocess.run(["wlrctl", "toplevel", "minimize", pred], capture_output=True, timeout=1.2)
+                if r.returncode == 0:
+                    did = True
+        if shutil.which("hyprctl"):
+            r_hc = subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, text=True, timeout=1.2)
+            if r_hc.returncode == 0 and (r_hc.stdout or "").strip().startswith("["):
+                for cl in json.loads(r_hc.stdout):
+                    if _is_launcher_window_meta(pid=cl.get("pid"), title=cl.get("title"), res_class=cl.get("class"), launcher_pids=lpid_set):
+                        addr = cl.get("address")
+                        if addr:
+                            subprocess.run(["hyprctl", "dispatch", "movetoworkspacesilent", "special:minimized,address:" + str(addr)], capture_output=True, timeout=1.2)
+                            did = True
+        if shutil.which("swaymsg"):
+            for crit in ('[app_id="org.buildslatede.shell"]', '[app_id="buildslate-de-shell"]', '[title="BuildSlateDE"]'):
+                r = subprocess.run(["swaymsg", crit, "fullscreen disable, sticky disable, move scratchpad"], capture_output=True, timeout=1.2)
+                if r.returncode == 0:
+                    did = True
         if shutil.which("kdotool"):
             for lpid in launcher_pids:
-                r = subprocess.run(["kdotool", "search", "--pid", str(lpid)], capture_output=True, text=True, timeout=2)
+                r = subprocess.run(["kdotool", "search", "--pid", str(lpid)], capture_output=True, text=True, timeout=1.5)
                 for wid in (r.stdout or "").splitlines():
                     w = wid.strip()
                     if w:
-                        subprocess.run(["kdotool", "windowminimize", w], capture_output=True, timeout=2)
+                        subprocess.run(["kdotool", "windowminimize", w], capture_output=True, timeout=1.5)
                         did = True
-            if not did:
-                r = subprocess.run(["kdotool", "search", "--name", "BuildSlateDE"], capture_output=True, text=True, timeout=2)
+            for kflag, kval in (("--class", "buildslate-de-shell"), ("--name", "BuildSlateDE")):
+                r = subprocess.run(["kdotool", "search", kflag, kval], capture_output=True, text=True, timeout=1.5)
                 for wid in (r.stdout or "").splitlines():
                     w = wid.strip()
                     if w:
-                        subprocess.run(["kdotool", "windowminimize", w], capture_output=True, timeout=2)
+                        subprocess.run(["kdotool", "windowminimize", w], capture_output=True, timeout=1.5)
                         did = True
-        if not did and shutil.which("wmctrl"):
-            r = subprocess.run(["wmctrl", "-lp"], capture_output=True, text=True, timeout=2)
-            lpid_strs = {str(p) for p in launcher_pids}
+        if shutil.which("wmctrl"):
+            r = subprocess.run(["wmctrl", "-lpx"], capture_output=True, text=True, timeout=1.5)
             for ln in (r.stdout or "").splitlines():
-                parts = ln.split(None, 4)
-                if len(parts) < 5:
+                parts = ln.split(None, 5)
+                if len(parts) < 6:
                     continue
-                wid, wpid, wtitle = parts[0], parts[2], parts[4].strip()
-                if wpid in lpid_strs or "couch launcher" in wtitle.lower():
-                    subprocess.run(["wmctrl", "-i", "-r", wid, "-b", "remove,above,fullscreen"], capture_output=True, timeout=2)
-                    subprocess.run(["wmctrl", "-i", "-r", wid, "-b", "add,hidden"], capture_output=True, timeout=2)
+                wid, wpid_s, wclass, wtitle = parts[0], parts[2], parts[3], parts[5].strip()
+                wpid = int(wpid_s) if wpid_s.isdigit() else 0
+                if _is_launcher_window_meta(pid=wpid, title=wtitle, res_class=wclass, launcher_pids=lpid_set):
+                    subprocess.run(["wmctrl", "-i", "-r", wid, "-b", "remove,above,fullscreen"], capture_output=True, timeout=1.5)
+                    subprocess.run(["wmctrl", "-i", "-r", wid, "-b", "add,hidden"], capture_output=True, timeout=1.5)
                     did = True
-        if not did and shutil.which("xdotool"):
+        if not is_wayland and not did and shutil.which("xdotool"):
             for lpid in launcher_pids:
-                r = subprocess.run(["xdotool", "search", "--pid", str(lpid)], capture_output=True, text=True, timeout=2)
+                r = subprocess.run(["xdotool", "search", "--pid", str(lpid)], capture_output=True, text=True, timeout=1.5)
                 for wid in (r.stdout or "").splitlines():
                     w = wid.strip()
                     if w:
-                        subprocess.run(["xdotool", "windowminimize", w], capture_output=True, timeout=2)
+                        subprocess.run(["xdotool", "windowminimize", w], capture_output=True, timeout=1.5)
                         did = True
-            if not did:
-                r = subprocess.run(["xdotool", "search", "--name", "BuildSlateDE"], capture_output=True, text=True, timeout=2)
+            for xflag, xval in (("--class", "buildslate-de-shell"), ("--name", "BuildSlateDE")):
+                r = subprocess.run(["xdotool", "search", xflag, xval], capture_output=True, text=True, timeout=1.5)
                 for wid in (r.stdout or "").splitlines():
                     w = wid.strip()
                     if w:
-                        subprocess.run(["xdotool", "windowminimize", w], capture_output=True, timeout=2)
+                        subprocess.run(["xdotool", "windowminimize", w], capture_output=True, timeout=1.5)
                         did = True
-        # Always run KWin script on KDE Plasma Wayland — clears fullScreen & keepAbove first so --kiosk windows actually minimize!
+        # Always run KWin script on KDE Plasma — clears fullScreen & keepAbove first so --kiosk windows actually minimize!
         pid_json = json.dumps(list(launcher_pids))
         js_min = (
             "var lpids = %s;\n"
@@ -10382,7 +10465,10 @@ def _minimize_launcher_window():
             "for (var i = 0; i < wins.length; i++) {\n"
             "  var w = wins[i];\n"
             "  var cap = String(w.caption || '').toLowerCase();\n"
-            "  if (lpids.indexOf(Number(w.pid || 0)) !== -1 || cap.indexOf('couch launcher') !== -1) {\n"
+            "  var rcls = String(w.resourceClass || '').toLowerCase();\n"
+            "  var rnam = String(w.resourceName || '').toLowerCase();\n"
+            "  var blob = cap + ' ' + rcls + ' ' + rnam;\n"
+            "  if (lpids.indexOf(Number(w.pid || 0)) !== -1 || blob.indexOf('buildslatede') !== -1 || blob.indexOf('buildslate-de-shell') !== -1 || blob.indexOf('org.buildslatede') !== -1 || blob.indexOf('couch launcher') !== -1) {\n"
             "    try { w.keepAbove = false; } catch (e) {}\n"
             "    try { w.fullScreen = false; } catch (e) {}\n"
             "    try { w.minimized = true; } catch (e) {}\n"
@@ -10397,6 +10483,7 @@ def _minimize_launcher_window():
 
 
 def _focus_launcher_window():
+    _set_launcher_layer(keep_above=False, focus=True, minimize=False)
     _focus_window_by_query(title="BuildSlateDE")
 
 
@@ -10431,10 +10518,9 @@ def _minimize_steam_windows():
                     if not w:
                         continue
                     _, wname = _kdotool_window_info(w)
-                    wlow = wname.lower()
-                    if "couch launcher" in wlow:
+                    if _is_launcher_window_meta(title=wname):
                         continue
-                    if "big picture" in wlow:
+                    if "big picture" in wname.lower():
                         subprocess.run(["kdotool", "windowclose", w], capture_output=True, timeout=1.5)
                     subprocess.run(["kdotool", "windowminimize", w], capture_output=True, timeout=1.5)
                     did = True
@@ -10462,7 +10548,8 @@ def _minimize_steam_windows():
             "  var cap = String(w.caption || '').toLowerCase();\n"
             "  var rcls = String(w.resourceClass || '').toLowerCase();\n"
             "  var rnam = String(w.resourceName || '').toLowerCase();\n"
-            "  if (cap.indexOf('couch launcher') !== -1) continue;\n"
+            "  var blob = cap + ' ' + rcls + ' ' + rnam;\n"
+            "  if (blob.indexOf('buildslatede') !== -1 || blob.indexOf('buildslate-de-shell') !== -1 || blob.indexOf('couch launcher') !== -1) continue;\n"
             "  if (/steam_app_\\d+/.test(rcls + ' ' + rnam)) continue;\n"
             "  var isAux = (rcls === 'steam' || rcls === 'steamwebhelper' || rnam === 'steam' || rnam === 'steamwebhelper' || cap === 'steam' || cap.indexOf('big picture') !== -1 || cap.indexOf('launching ') === 0 || cap.indexOf('opening ') === 0 || cap.indexOf('preparing to launch') === 0 || cap === 'friends list' || cap === 'special offers');\n"
             "  if (isAux) { w.minimized = true; }\n"
@@ -10473,31 +10560,92 @@ def _minimize_steam_windows():
         return False
 
 
+def _capture_foreground_before_guide():
+    """Remember whatever app/game window is active before raising Guide so closing Guide returns cleanly to it."""
+    global _LAST_FOREGROUND_WIN
+    win = _get_active_desktop_window()
+    if not win:
+        return None
+    lpid_set = set(_launcher_browser_pids())
+    if _is_launcher_window_meta(pid=win.get("pid"), title=win.get("title"), res_class=win.get("cls"), launcher_pids=lpid_set):
+        return None
+    _LAST_FOREGROUND_WIN = dict(win)
+    return _LAST_FOREGROUND_WIN
+
+
 def _set_launcher_layer(keep_above=False, focus=False, minimize=False):
     if DRY_LAUNCH:
         return True
     launcher_pids = _launcher_browser_pids()
+    lpid_set = set(launcher_pids)
+    is_wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
+    did = False
     try:
-        if shutil.which("wmctrl"):
-            r = subprocess.run(["wmctrl", "-lp"], capture_output=True, text=True, timeout=1.5)
-            lp_set = {str(p) for p in launcher_pids}
-            did_wm = False
-            for ln in (r.stdout or "").splitlines():
-                parts = ln.split(None, 4)
-                if len(parts) < 5:
-                    continue
-                wid, wpid, wtitle = parts[0], parts[2], parts[4].strip()
-                if wpid in lp_set or "couch launcher" in wtitle.lower():
-                    action_above = "add,above" if keep_above else "remove,above"
-                    subprocess.run(["wmctrl", "-i", "-r", wid, "-b", action_above], capture_output=True, timeout=1.5)
+        if keep_above and focus and not minimize:
+            _capture_foreground_before_guide()
+
+        # 1. Directly signal our native GTK/Qt shell host (works across labwc, cage, sway, hyprland, kwin, X11)
+        if minimize:
+            if _signal_launcher_shell_layer(raise_window=False):
+                did = True
+        elif focus or keep_above:
+            if _signal_launcher_shell_layer(raise_window=True):
+                did = True
+
+        # 2. Wayland compositor native raise/pin/focus (never short-circuited by XWayland wmctrl!)
+        if shutil.which("hyprctl"):
+            try:
+                r_hc = subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, text=True, timeout=1.2)
+                if r_hc.returncode == 0 and (r_hc.stdout or "").strip().startswith("["):
+                    for cl in json.loads(r_hc.stdout):
+                        if _is_launcher_window_meta(pid=cl.get("pid"), title=cl.get("title"), res_class=cl.get("class"), launcher_pids=lpid_set):
+                            addr = "address:" + str(cl.get("address") or "")
+                            if minimize:
+                                subprocess.run(["hyprctl", "dispatch", "movetoworkspacesilent", "special:minimized," + addr], capture_output=True, timeout=1.2)
+                            elif focus:
+                                ws = cl.get("workspace") or {}
+                                active_ws = subprocess.run(["hyprctl", "activeworkspace", "-j"], capture_output=True, text=True, timeout=1.0)
+                                target_ws = "e+0"
+                                if active_ws.returncode == 0 and (active_ws.stdout or "").strip().startswith("{"):
+                                    target_ws = str(json.loads(active_ws.stdout).get("id") or "e+0")
+                                if str(ws.get("name") or "").startswith("special:"):
+                                    subprocess.run(["hyprctl", "dispatch", "movetoworkspace", target_ws + "," + addr], capture_output=True, timeout=1.2)
+                                subprocess.run(["hyprctl", "dispatch", "focuswindow", addr], capture_output=True, timeout=1.2)
+                                if keep_above:
+                                    subprocess.run(["hyprctl", "dispatch", "fullscreen", "1"], capture_output=True, timeout=1.2)
+                            did = True
+            except Exception:
+                pass
+
+        if shutil.which("swaymsg"):
+            try:
+                for crit in ('[app_id="org.buildslatede.shell"]', '[app_id="buildslate-de-shell"]', '[title="BuildSlateDE"]'):
                     if minimize:
-                        subprocess.run(["wmctrl", "-i", "-r", wid, "-b", "add,hidden"], capture_output=True, timeout=1.5)
+                        r = subprocess.run(["swaymsg", crit, "fullscreen disable, sticky disable, move scratchpad"], capture_output=True, timeout=1.2)
                     elif focus:
-                        subprocess.run(["wmctrl", "-i", "-r", wid, "-b", "remove,hidden"], capture_output=True, timeout=1.5)
-                        subprocess.run(["wmctrl", "-i", "-a", wid], capture_output=True, timeout=1.5)
-                    did_wm = True
-            if did_wm:
-                return True
+                        cmd = "focus, sticky enable, fullscreen enable" if keep_above else "focus, sticky disable, fullscreen enable"
+                        r = subprocess.run(["swaymsg", crit, cmd], capture_output=True, timeout=1.2)
+                    else:
+                        r = subprocess.run(["swaymsg", crit, "sticky enable" if keep_above else "sticky disable"], capture_output=True, timeout=1.2)
+                    if r.returncode == 0:
+                        did = True
+            except Exception:
+                pass
+
+        if shutil.which("wlrctl"):
+            try:
+                for pred in ("app_id:org.buildslatede.shell", "app_id:buildslate-de-shell", "title:BuildSlateDE"):
+                    if minimize:
+                        r = subprocess.run(["wlrctl", "toplevel", "minimize", pred], capture_output=True, timeout=1.2)
+                    elif focus:
+                        r = subprocess.run(["wlrctl", "toplevel", "focus", pred], capture_output=True, timeout=1.2)
+                        if keep_above and r.returncode == 0:
+                            subprocess.run(["wlrctl", "toplevel", "fullscreen", pred], capture_output=True, timeout=1.2)
+                    if r.returncode == 0:
+                        did = True
+            except Exception:
+                pass
+
         if shutil.which("kdotool"):
             wids = []
             for lpid in launcher_pids:
@@ -10505,8 +10653,8 @@ def _set_launcher_layer(keep_above=False, focus=False, minimize=False):
                 for w in (r.stdout or "").splitlines():
                     if w.strip() and w.strip() not in wids:
                         wids.append(w.strip())
-            if not wids:
-                r = subprocess.run(["kdotool", "search", "--name", "BuildSlateDE"], capture_output=True, text=True, timeout=1.5)
+            for kflag, kval in (("--class", "buildslate-de-shell"), ("--class", "org.buildslatede.shell"), ("--name", "BuildSlateDE")):
+                r = subprocess.run(["kdotool", "search", kflag, kval], capture_output=True, text=True, timeout=1.5)
                 for w in (r.stdout or "").splitlines():
                     if w.strip() and w.strip() not in wids:
                         wids.append(w.strip())
@@ -10516,33 +10664,97 @@ def _set_launcher_layer(keep_above=False, focus=False, minimize=False):
                 elif focus:
                     subprocess.run(["kdotool", "windowraise", w], capture_output=True, timeout=1.5)
                     subprocess.run(["kdotool", "windowactivate", w], capture_output=True, timeout=1.5)
+                did = True
+
         js_layer = (
             "var lpids = %s;\n"
             "var ka = %s;\n"
             "var foc = %s;\n"
             "var minz = %s;\n"
             "var wins = workspace.windowList ? workspace.windowList() : workspace.clientList();\n"
+            "var isLauncher = function(w) {\n"
+            "  var cap = String(w.caption || '').toLowerCase();\n"
+            "  var rcls = String(w.resourceClass || '').toLowerCase();\n"
+            "  var rnam = String(w.resourceName || '').toLowerCase();\n"
+            "  var blob = cap + ' ' + rcls + ' ' + rnam;\n"
+            "  if (lpids.indexOf(Number(w.pid || 0)) !== -1) return true;\n"
+            "  return blob.indexOf('buildslatede') !== -1 || blob.indexOf('buildslate-de-shell') !== -1 || blob.indexOf('org.buildslatede') !== -1 || blob.indexOf('couch launcher') !== -1;\n"
+            "};\n"
             "for (var i = 0; i < wins.length; i++) {\n"
             "  var w = wins[i];\n"
-            "  var cap = String(w.caption || '').toLowerCase();\n"
-            "  if (lpids.indexOf(Number(w.pid || 0)) !== -1 || cap.indexOf('couch launcher') !== -1) {\n"
-            "    try { w.keepAbove = ka; } catch (e) {}\n"
+            "  if (isLauncher(w)) {\n"
             "    if (minz) {\n"
+            "      try { w.keepAbove = false; } catch (e) {}\n"
             "      try { w.fullScreen = false; } catch (e) {}\n"
             "      try { w.minimized = true; } catch (e) {}\n"
             "    } else {\n"
             "      try { w.minimized = false; } catch (e) {}\n"
             "      if (foc) {\n"
             "        try { w.fullScreen = true; } catch (e) {}\n"
+            "        try { w.demandsAttention = false; } catch (e) {}\n"
+            "      }\n"
+            "      try { if (ka) { w.keepAbove = false; } w.keepAbove = ka; } catch (e) {}\n"
+            "      if (foc) {\n"
             "        try { workspace.activeWindow = w; } catch (e) {}\n"
             "      }\n"
             "    }\n"
+            "  } else if (ka && foc && !minz) {\n"
+            "    try { if (w.keepAbove) w.keepAbove = false; } catch (e) {}\n"
             "  }\n"
             "}\n"
         ) % (json.dumps(list(launcher_pids)), "true" if keep_above else "false", "true" if focus else "false", "true" if minimize else "false")
-        return _kwin_run_script(js_layer)
+        if _kwin_run_script(js_layer):
+            did = True
+
+        # 3. X11 / XWayland layer + fullscreen stacking (must add both above & fullscreen on X11 so fullscreen games cannot cover Guide!)
+        if shutil.which("wmctrl"):
+            r = subprocess.run(["wmctrl", "-lpx"], capture_output=True, text=True, timeout=1.5)
+            for ln in (r.stdout or "").splitlines():
+                parts = ln.split(None, 5)
+                if len(parts) < 6:
+                    continue
+                wid, wpid_s, wclass, wtitle = parts[0], parts[2], parts[3], parts[5].strip()
+                wpid = int(wpid_s) if wpid_s.isdigit() else 0
+                if _is_launcher_window_meta(pid=wpid, title=wtitle, res_class=wclass, launcher_pids=lpid_set):
+                    if minimize:
+                        subprocess.run(["wmctrl", "-i", "-r", wid, "-b", "remove,above,fullscreen"], capture_output=True, timeout=1.5)
+                        subprocess.run(["wmctrl", "-i", "-r", wid, "-b", "add,hidden"], capture_output=True, timeout=1.5)
+                    else:
+                        if keep_above:
+                            subprocess.run(["wmctrl", "-i", "-r", wid, "-b", "add,above,fullscreen"], capture_output=True, timeout=1.5)
+                        else:
+                            subprocess.run(["wmctrl", "-i", "-r", wid, "-b", "remove,above"], capture_output=True, timeout=1.5)
+                        if focus:
+                            subprocess.run(["wmctrl", "-i", "-r", wid, "-b", "remove,hidden"], capture_output=True, timeout=1.5)
+                            subprocess.run(["wmctrl", "-i", "-a", wid], capture_output=True, timeout=1.5)
+                    did = True
+                elif keep_above and focus and not minimize and not is_wayland:
+                    # On pure X11 (Openbox/Xfwm4), remove keepAbove from any rival game/app window while Guide is up
+                    subprocess.run(["wmctrl", "-i", "-r", wid, "-b", "remove,above"], capture_output=True, timeout=1.0)
+
+        if (not is_wayland or not did) and shutil.which("xdotool"):
+            xwids = []
+            for lpid in launcher_pids:
+                r = subprocess.run(["xdotool", "search", "--pid", str(lpid)], capture_output=True, text=True, timeout=1.2)
+                for w in (r.stdout or "").splitlines():
+                    if w.strip() and w.strip() not in xwids:
+                        xwids.append(w.strip())
+            for xflag, xval in (("--class", "buildslate-de-shell"), ("--name", "BuildSlateDE")):
+                r = subprocess.run(["xdotool", "search", xflag, xval], capture_output=True, text=True, timeout=1.2)
+                for w in (r.stdout or "").splitlines():
+                    if w.strip() and w.strip() not in xwids:
+                        xwids.append(w.strip())
+            for xw in xwids:
+                if minimize:
+                    subprocess.run(["xdotool", "windowminimize", xw], capture_output=True, timeout=1.2)
+                elif focus:
+                    subprocess.run(["xdotool", "windowmap", xw], capture_output=True, timeout=1.2)
+                    subprocess.run(["xdotool", "windowraise", xw], capture_output=True, timeout=1.2)
+                    subprocess.run(["xdotool", "windowactivate", xw], capture_output=True, timeout=1.2)
+                did = True
+        return did
     except Exception:
-        return False
+        return did
 
 
 def _detect_steam_game_window(appid, tokens=None):
@@ -10612,6 +10824,11 @@ def _focus_active_run_target():
     if tracked_aid or tracked_title:
         toks = (["steam_app_" + tracked_aid] if tracked_aid else []) + ([tracked_title] if tracked_title else [])
         if _focus_window_by_query(title=tracked_title, tokens=toks):
+            return True
+    prev_win = _LAST_FOREGROUND_WIN
+    if prev_win:
+        toks = [x for x in (prev_win.get("cls"), prev_win.get("title")) if x]
+        if _focus_window_by_query(title=prev_win.get("title") or "", pid=prev_win.get("pid"), tokens=toks):
             return True
     return False
 
@@ -10724,13 +10941,12 @@ def _is_launcher_window_focused():
     win = _get_active_desktop_window()
     if not win:
         return False
-    wpid = int(win.get("pid") or 0)
-    wtitle = str(win.get("title") or "").strip().lower()
-    if wpid and wpid in set(_launcher_browser_pids()):
-        return True
-    if "couch launcher" in wtitle:
-        return True
-    return False
+    return _is_launcher_window_meta(
+        pid=win.get("pid"),
+        title=win.get("title"),
+        res_class=win.get("cls"),
+        launcher_pids=set(_launcher_browser_pids()),
+    )
 
 
 def _get_focused_launched_target(want_all):
@@ -10747,7 +10963,7 @@ def _get_focused_launched_target(want_all):
         wpid = int(win.get("pid") or 0)
         wtitle = str(win.get("title") or "").strip().lower()
         wcls = str(win.get("cls") or "").strip().lower()
-        if wpid in launcher_pids or "couch launcher" in wtitle:
+        if _is_launcher_window_meta(pid=wpid, title=wtitle, res_class=wcls, launcher_pids=launcher_pids):
             return None
 
         for e in runs:
@@ -11043,7 +11259,7 @@ def _find_proc_pids_for_query(item=None, tid="", t_title=""):
                 if not wpid_s.isdigit():
                     continue
                 wpid = int(wpid_s)
-                if wpid in (my_pid, parent_pid) or wpid in browser_pids or "couch launcher" in wtitle:
+                if _is_launcher_window_meta(pid=wpid, title=wtitle, res_class=wclass, launcher_pids=browser_pids | {my_pid, parent_pid}):
                     continue
                 if any(tk in wtitle or tk in wclass for tk in tokens):
                     pids.add(wpid)
@@ -11224,7 +11440,7 @@ def _list_running_tasks(lib_items=None):
                 if not wtitle or wpid <= 0 or wpid in seen_pids or _is_protected_system_pid(wpid, protected_set):
                     continue
                 low = wtitle.lower()
-                if "couch launcher" in low or low in ("desktop", "plasma", "kwin", "plasmashell", "xfce4-panel", "gnome-shell") or "plasmashell" in wclass:
+                if _is_launcher_window_meta(pid=wpid, title=low, res_class=wclass, launcher_pids=protected_set) or low in ("desktop", "plasma", "kwin", "plasmashell", "xfce4-panel", "gnome-shell") or "plasmashell" in wclass:
                     continue
                 seen_pids.add(wpid)
                 matched_it = next((it for it in (lib_items or []) if any(tk in low or tk in wclass for tk in _match_tokens_for_item(it))), None)
@@ -11294,12 +11510,17 @@ def _watcher_settings():
     bp_left = _btn_int("backPaddleLeft", _btn_int("backPaddle", 17))
     bp_right = _btn_int("backPaddleRight", 18)
     guide_idx = _btn_int("guide", 16)
-    # Keep Guide cleanly separated from Select (6/8) so pressing Guide never collides with Select
-    guide_indices = {guide_idx, 10, 12, 16} if not customized else {guide_idx}
+    conf_idx = _btn_int("confirm", 0)
+    back_idx = _btn_int("back", 1)
+    # Always accept configured guide button + standard BTN_MODE (16);
+    # only include legacy DInput slot 12 when uncustomized and not claimed by a primary button (never hijack L3=10!).
+    guide_indices = {guide_idx, 16}
+    if not customized and 12 not in (conf_idx, back_idx, sel_idx):
+        guide_indices.add(12)
 
     action_btns = {
-        "confirm": _btn_int("confirm", 0),
-        "back": _btn_int("back", 1),
+        "confirm": conf_idx,
+        "back": back_idx,
         "backPaddles": {bp_left, bp_right},
         "guideIndices": guide_indices,
         "lt": _btn_int("lt", 6),
@@ -11360,7 +11581,7 @@ def _show_desktop_mouse_osd(enabled):
 
 
 def _js_select_exit_watcher():
-    global _MOUSE_MODE_ACTIVE, _MOUSE_MODE_SEQ, _MOUSE_MODE_FORCE_SEQ, _GUIDE_LAST_TOGGLE_TS
+    global _MOUSE_MODE_ACTIVE, _MOUSE_MODE_SEQ, _MOUSE_MODE_FORCE_SEQ, _GUIDE_TOGGLE_SEQ, _GUIDE_LAST_TOGGLE_TS, _LAST_FOREGROUND_WIN
     HOLD_SECONDS = 2.5
     STICK_DEAD = 14000
     CURSOR_DEAD = 6000
@@ -11642,9 +11863,35 @@ def _js_select_exit_watcher():
                         _, _, ev_t, ev_c, ev_v = _INPUT_EVENT.unpack(chunk)
                         if ev_t == _EV_KEY:
                             slot = ebmap.get(ev_c)
+                            # Always handle hardware BTN_MODE (0x13c) or controller KEY_HOMEPAGE (0xac) even if slot wasn't customized
+                            is_ev_guide = (ev_c in (0x13C, 0xAC)) or (slot is not None and slot in action_btns.get("guideIndices", {16}))
+                            if is_ev_guide and ev_v == 1:
+                                if (session_active or not DRY_LAUNCH) and (now - _GUIDE_LAST_TOGGLE_TS >= 0.65):
+                                    _GUIDE_LAST_TOGGLE_TS = now
+                                    with _active_lock:
+                                        _GUIDE_TOGGLE_SEQ += 1
+                                        next_open = not bool(_BRIDGE_STATE.get("guideOpen"))
+                                        _BRIDGE_STATE["guideOpen"] = next_open
+                                    if next_open:
+                                        _minimize_steam_windows()
+                                        _set_launcher_layer(keep_above=True, focus=True)
+                                    else:
+                                        _set_launcher_layer(keep_above=False, focus=False)
+                                        if _has_active_launch_session() or _LAST_FOREGROUND_WIN:
+                                            _minimize_launcher_window()
+                                            _focus_active_run_target()
+                                            _LAST_FOREGROUND_WIN = None
+
                             if slot is not None and 0 <= slot < 32:
                                 ebvals[slot] = 1.0 if ev_v else 0.0
                                 last_pad_event_ms = int(time.time() * 1000)
+                                if slot in select_indices:
+                                    key = (fd, slot)
+                                    if ev_v:
+                                        if key not in held:
+                                            held[key] = now
+                                    else:
+                                        held.pop(key, None)
                                 if slot in action_btns.get("backPaddles", {17, 18}):
                                     bkey = (fd, slot)
                                     if ev_v:
@@ -11712,10 +11959,11 @@ def _js_select_exit_watcher():
                         if not is_ph and 0 <= w3c_idx < 32:
                             bvals[w3c_idx] = 1.0 if value else 0.0
                         btn_candidates = {number} if is_ph else {number, w3c_idx}
-                        if (btn_candidates & action_btns.get("guideIndices", {10, 12, 16})) and not is_init and value:
-                            # Debounced global Guide button (650ms) so browser Gamepad API never immediately double-toggles closed
+                        # Match configured guide slots OR standard BTN_MODE (w3c_idx == 16 when bmap exists)
+                        js_guide_hit = bool((not is_ph and w3c_idx == 16) or (btn_candidates & action_btns.get("guideIndices", {16})))
+                        if js_guide_hit and not is_init and value:
+                            # Debounced global Guide button (650ms) so evdev + js* + browser Gamepad API never double-toggle
                             if (session_active or not DRY_LAUNCH) and (now - _GUIDE_LAST_TOGGLE_TS >= 0.65):
-                                global _GUIDE_TOGGLE_SEQ
                                 _GUIDE_LAST_TOGGLE_TS = now
                                 with _active_lock:
                                     _GUIDE_TOGGLE_SEQ += 1
@@ -11726,9 +11974,10 @@ def _js_select_exit_watcher():
                                     _set_launcher_layer(keep_above=True, focus=True)
                                 else:
                                     _set_launcher_layer(keep_above=False, focus=False)
-                                    if _has_active_launch_session():
+                                    if _has_active_launch_session() or _LAST_FOREGROUND_WIN:
                                         _minimize_launcher_window()
                                         _focus_active_run_target()
+                                        _LAST_FOREGROUND_WIN = None
 
                         if (btn_candidates & select_indices) and not is_init:
                             key = (fd, number)
@@ -13196,7 +13445,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"ok": False, "error": (r_imp.stderr or r_imp.stdout or "Import failed").strip()[:180], **st_vpn})
 
         if path == "/api/system/guide-layer":
-            global _GUIDE_LAST_TOGGLE_TS
+            global _GUIDE_LAST_TOGGLE_TS, _LAST_FOREGROUND_WIN
             open_flag = bool(req.get("open"))
             resume_game = bool(req.get("resumeGame", True))
             _GUIDE_LAST_TOGGLE_TS = time.monotonic()
@@ -13210,10 +13459,11 @@ class Handler(BaseHTTPRequestHandler):
             focused_game = False
             if not DRY_LAUNCH:
                 _set_launcher_layer(keep_above=False, focus=False)
-                if resume_game and _has_active_launch_session():
+                if resume_game and (_has_active_launch_session() or _LAST_FOREGROUND_WIN):
                     _minimize_steam_windows()
                     _minimize_launcher_window()
                     focused_game = _focus_active_run_target()
+                    _LAST_FOREGROUND_WIN = None
             return self._json(200, {"ok": True, "open": False, "keepAbove": False, "focusedGame": focused_game})
 
         if path == "/api/system/focus":

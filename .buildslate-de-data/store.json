@@ -92,7 +92,9 @@
     ],
     "customTabs": [],
     "tabAssignments": {},
-    "recentLaunchedIds": [],
+    "recentLaunchedIds": [
+      "steam-1145360"
+    ],
     "pinnedCardIds": [],
     "mutedThemeIds": [],
     "cardOrder": {},
@@ -125,12 +127,14 @@
         "rt": 7,
         "select": 8,
         "settings": 9,
+        "l3": 10,
+        "r3": 11,
         "sortCards": 11,
-        "guide": 12,
         "dpadUp": "hat:9:up",
         "dpadDown": "hat:9:down",
         "dpadLeft": "hat:9:left",
         "dpadRight": "hat:9:right",
+        "guide": 12,
         "backPaddleLeft": 17,
         "backPaddleRight": 18
       },
@@ -380,7 +384,23 @@
     },
     "steam-1145360": {
       "sgdbChecked": true,
-      "sgdbId": 4997889
+      "sgdbId": 4997889,
+      "appid": 1145360,
+      "description": "Defy the god of the dead as you hack and slash out of the Underworld in this rogue-like dungeon crawler from the creators of Bastion, Transistor, and Pyre.",
+      "genres": [
+        "Action",
+        "Indie",
+        "RPG"
+      ],
+      "releaseDate": "Sep 17, 2020",
+      "developers": [
+        "Supergiant Games"
+      ],
+      "publishers": [
+        "Supergiant Games"
+      ],
+      "playingNow": 2770,
+      "infoChecked": true
     }
   },
   "musicCache": {

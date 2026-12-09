@@ -2318,7 +2318,7 @@ body.launching-mode #dock {
 .guide-overlay {
   position: fixed;
   inset: 0;
-  z-index: 10002;
+  z-index: 10045;
   background: rgba(5, 7, 12, 0.76);
   display: flex;
   justify-content: flex-end;

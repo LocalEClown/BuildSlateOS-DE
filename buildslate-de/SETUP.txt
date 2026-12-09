@@ -1,7 +1,7 @@
-COUCH DE v0.7.13  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.7.14  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click buildslate-de-v0.7.13-linux.tar.gz and choose "Extract here".
+1. Right-click buildslate-de-v0.7.14-linux.tar.gz and choose "Extract here".
 2. Open the extracted buildslate-de folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh
@@ -20,6 +20,10 @@ OPTION B: INSTALL AS A STANDALONE APP LAUNCHER (INSIDE KDE / GNOME)
 REQUIREMENTS
 - Wayland compositor (kwin_wayland, labwc, cage, or gamescope — auto-installed by install-de.sh)
 - WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
+
+NEW IN v0.7.14 — UNIVERSAL QUICK GUIDE BAR OVER EVERY APP & GAME
+- Multi-Compositor Window Raising & Restoration: fixed stale window matching across launcher.py and added native SIGUSR1/SIGUSR2 raise/minimize hooks in buildslate-de-shell.py plus KWin Wayland layer-clearing scripts, Hyprland, Sway, wlrctl (labwc), kdotool, and X11 wmctrl+xdotool fullscreen stacking so the Guide Bar rises cleanly on top of any fullscreen game or desktop app and returns focus right back when closed.
+- Unified evdev + js* + Web Gamepad Guide Triggers: added evdev BTN_MODE / KEY_HOMEPAGE / custom Guide triggering in the global watcher, removed false L3 guide matches, added Super+G / Alt+Home shortcuts, raised #guide-overlay above all modals/OSK/launch overlays, and eliminated focus/polling sync races.
 
 NEW IN v0.6.2 — FEDORA KDE SDDM LOGIN BOUNCE-BACK FIX
 - Fixed Fatal kwin_wayland Launcher Crash (exit 127): fixed an env-wrapping bug in buildslate-de-session that prevented kwin_wayland from launching, removed forced QT_QPA_PLATFORM=wayland before KWin starts (which forced KWin 6 into nested client mode instead of DRM/KMS), and switched Auto Wayland priority to kwin_wayland -> labwc -> cage -> gamescope so Fedora KDE boots on its proven native compositor first with automatic failover.

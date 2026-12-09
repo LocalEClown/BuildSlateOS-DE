@@ -5,6 +5,7 @@ import {
   buildBackgroundFilterValue,
   buildCompositorFailoverChain,
   buildKscreenDoctorArgs,
+  buildKwinGuideLayerScript,
   buildShellRendererOrder,
   buildWaylandSessionDesktopEntry,
   buildWlrRandrArgs,
@@ -13,6 +14,7 @@ import {
   computeEffectiveUiScale,
   decideInputPollSchedule,
   deriveUpdateCardState,
+  GUIDE_OVERLAY_Z_INDEX,
   isLauncherShellWindow,
   isValidBluetoothMac,
   isValidDisplayOutputName,
@@ -23,14 +25,17 @@ import {
   normalizeShellBackendChoice,
   parseKscreenDoctorJson,
   pickUpdateReleaseAsset,
+  planGuideLayerBackends,
   powerActionRequiresConfirmation,
   pushDesktopNotification,
   resolveActiveCompositor,
+  resolveGuideButtonSlotSet,
   resolveUpdateTargetPlan,
   sanitizeGlassBlurPx,
   sanitizeWifiSsid,
   shouldFailoverSessionProcess,
   shouldMinimizeShellOnAppLaunch,
+  shouldTriggerGuideOnEvdev,
   stepControlCenterNav,
   verifyLockPin,
   type DesktopWindowItem,
@@ -58,12 +63,12 @@ test('resolveActiveCompositor prefers labwc in Wayland auto mode and falls back 
 test('Wayland and X11 session desktop entries include valid FreeDesktop fields', () => {
   const wayland = buildWaylandSessionDesktopEntry('/usr/local/bin/buildslate-de-session');
   assert.match(wayland, /^\[Desktop Entry\]/m);
-  assert.match(wayland, /Name=BuildSlateDE \(v0\.7\.13 — Wayland\)/);
+  assert.match(wayland, /Name=BuildSlateDE \(v0\.7\.14 — Wayland\)/);
   assert.match(wayland, /Exec=\/usr\/local\/bin\/buildslate-de-session --wayland/);
   assert.match(wayland, /DesktopNames=BuildSlateDE;wlroots/);
 
   const x11 = buildX11SessionDesktopEntry('/usr/local/bin/buildslate-de-session');
-  assert.match(x11, /Name=BuildSlateDE \(v0\.7\.13 — X11 Fallback\)/);
+  assert.match(x11, /Name=BuildSlateDE \(v0\.7\.14 — X11 Fallback\)/);
   assert.match(x11, /Exec=\/usr\/local\/bin\/buildslate-de-session --x11/);
 });
 
@@ -441,3 +446,58 @@ test('sanitizeGlassBlurPx and buildBackgroundFilterValue prevent stacked menu bl
   assert.equal(buildBackgroundFilterValue(null), 'none');
   assert.equal(buildBackgroundFilterValue({ blur: 6, brightness: 95, contrast: 110 }), 'blur(6px) brightness(95%) contrast(110%)');
 });
+
+test('v0.7.14 Guide overlay evdev triggers, KWin fullscreen layer script, and Wayland/X11 backend planning', () => {
+  // Evdev BTN_MODE (0x13c) & KEY_HOMEPAGE (0xac) trigger Guide regardless of customization
+  assert.equal(
+    shouldTriggerGuideOnEvdev({ code: 0x13c, value: 1, mappedSlot: 16, guideSlots: [16] }),
+    true,
+  );
+  assert.equal(
+    shouldTriggerGuideOnEvdev({ code: 0xac, value: 1, mappedSlot: null, guideSlots: [16] }),
+    true,
+  );
+  assert.equal(
+    shouldTriggerGuideOnEvdev({ code: 0x13c, value: 0, mappedSlot: 16, guideSlots: [16] }),
+    false,
+  );
+  // L3 (slot 10) must NOT falsely trigger Guide on standard controllers
+  assert.equal(
+    shouldTriggerGuideOnEvdev({ code: 0x13d, value: 1, mappedSlot: 10, guideSlots: resolveGuideButtonSlotSet({ customized: false, hasBtnMode: true }) }),
+    false,
+  );
+  // Legacy DInput pad without BTN_MODE still detects slot 12 when unclaimed
+  assert.deepEqual(resolveGuideButtonSlotSet({ customized: false, hasBtnMode: false }), [12, 16]);
+  assert.deepEqual(resolveGuideButtonSlotSet({ customized: true, configuredGuide: 12 }), [12, 16]);
+
+  // KWin script matches BuildSlateDE window class/caption, restores fullscreen + keepAbove, and lowers rival keepAbove windows
+  const kwinJs = buildKwinGuideLayerScript({ launcherPids: [4321], keepAbove: true, focus: true, minimize: false });
+  assert.match(kwinJs, /buildslatede/);
+  assert.match(kwinJs, /buildslate-de-shell/);
+  assert.match(kwinJs, /w\.fullScreen = true/);
+  assert.match(kwinJs, /w\.keepAbove = ka/);
+  assert.match(kwinJs, /if \(w\.keepAbove\) w\.keepAbove = false/);
+
+  // Wayland backend planner runs shell_signal + native Wayland backends BEFORE XWayland wmctrl
+  const waylandPlan = planGuideLayerBackends({
+    isWayland: true,
+    compositor: 'kwin_wayland',
+    hasShellProc: true,
+    hasWmctrl: true,
+    hasKdotool: true,
+    hasQdbus: true,
+  });
+  assert.equal(waylandPlan[0], 'shell_signal');
+  assert.ok(waylandPlan.indexOf('kwin') < waylandPlan.indexOf('wmctrl'));
+
+  const labwcPlan = planGuideLayerBackends({
+    isWayland: true,
+    compositor: 'labwc',
+    hasShellProc: true,
+    hasWlrctl: true,
+    hasWmctrl: true,
+  });
+  assert.deepEqual(labwcPlan, ['shell_signal', 'wlrctl', 'wmctrl']);
+  assert.equal(GUIDE_OVERLAY_Z_INDEX > 10040 && GUIDE_OVERLAY_Z_INDEX < 10050, true);
+});
+

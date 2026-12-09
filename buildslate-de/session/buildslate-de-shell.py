@@ -126,11 +126,49 @@ def run_webkit_gtk4(url: str, title: str, fullscreen: bool, dmabuf_disabled: boo
 
         webview.load_uri(url)
         win.set_child(webview)
+        win.set_title(title)
         if fullscreen:
             win.fullscreen()
         else:
             win.maximize()
         win.present()
+
+        win_state = {"minimized": False}
+        comp_low = os.environ.get("BUILDSLATE_DE_COMPOSITOR", os.environ.get("COUCH_DE_COMPOSITOR", "")).lower()
+        is_wayland = bool(os.environ.get("WAYLAND_DISPLAY")) and ("kwin" not in comp_low)
+
+        def _do_raise():
+            was_min = win_state["minimized"]
+            win_state["minimized"] = False
+            if was_min and is_wayland:
+                win.set_visible(False)
+                def _remap():
+                    win.set_visible(True)
+                    win.unminimize()
+                    win.fullscreen()
+                    win.present()
+                    return False
+                GLib.timeout_add(16, _remap)
+                return False
+            win.set_visible(True)
+            win.unminimize()
+            win.fullscreen()
+            win.present()
+            return False
+
+        def _do_minimize():
+            win_state["minimized"] = True
+            try:
+                win.unfullscreen()
+            except Exception:
+                pass
+            win.minimize()
+            return False
+
+        if hasattr(signal, "SIGUSR1"):
+            signal.signal(signal.SIGUSR1, lambda *_: GLib.idle_add(_do_raise))
+        if hasattr(signal, "SIGUSR2"):
+            signal.signal(signal.SIGUSR2, lambda *_: GLib.idle_add(_do_minimize))
 
     app.connect("activate", on_activate)
     signal.signal(signal.SIGINT, lambda *_: app.quit())
@@ -230,6 +268,46 @@ def run_webkit_gtk3(url: str, title: str, fullscreen: bool, dmabuf_disabled: boo
     else:
         win.maximize()
 
+    win_state = {"minimized": False}
+    comp_low = os.environ.get("BUILDSLATE_DE_COMPOSITOR", os.environ.get("COUCH_DE_COMPOSITOR", "")).lower()
+    is_wayland = bool(os.environ.get("WAYLAND_DISPLAY")) and ("kwin" not in comp_low)
+
+    def _do_raise_gtk3():
+        was_min = win_state["minimized"]
+        win_state["minimized"] = False
+        if was_min and is_wayland:
+            win.hide()
+            def _remap_gtk3():
+                win.show_all()
+                win.deiconify()
+                win.set_keep_above(True)
+                win.fullscreen()
+                win.present()
+                return False
+            GLib.timeout_add(16, _remap_gtk3)
+            return False
+        win.show_all()
+        win.deiconify()
+        win.set_keep_above(True)
+        win.fullscreen()
+        win.present()
+        return False
+
+    def _do_minimize_gtk3():
+        win_state["minimized"] = True
+        try:
+            win.set_keep_above(False)
+            win.unfullscreen()
+        except Exception:
+            pass
+        win.iconify()
+        return False
+
+    if hasattr(signal, "SIGUSR1"):
+        signal.signal(signal.SIGUSR1, lambda *_: GLib.idle_add(_do_raise_gtk3))
+    if hasattr(signal, "SIGUSR2"):
+        signal.signal(signal.SIGUSR2, lambda *_: GLib.idle_add(_do_minimize_gtk3))
+
     Gtk.main()
     return exit_code[0]
 
@@ -238,7 +316,7 @@ def run_qtwebengine(url: str, title: str, fullscreen: bool) -> int:
     os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
     os.environ.setdefault("QT_SCALE_FACTOR_ROUNDING_POLICY", "PassThrough")
     try:
-        from PyQt6.QtCore import Qt, QUrl  # type: ignore
+        from PyQt6.QtCore import Qt, QTimer, QUrl  # type: ignore
         from PyQt6.QtGui import QColor  # type: ignore
         from PyQt6.QtWebEngineCore import QWebEngineSettings  # type: ignore
         from PyQt6.QtWebEngineWidgets import QWebEngineView  # type: ignore
@@ -266,6 +344,30 @@ def run_qtwebengine(url: str, title: str, fullscreen: bool) -> int:
         view.showFullScreen()
     else:
         view.showMaximized()
+
+    pending_layer = [0]  # 1 = raise, 2 = minimize
+    if hasattr(signal, "SIGUSR1"):
+        signal.signal(signal.SIGUSR1, lambda *_: pending_layer.__setitem__(0, 1))
+    if hasattr(signal, "SIGUSR2"):
+        signal.signal(signal.SIGUSR2, lambda *_: pending_layer.__setitem__(0, 2))
+
+    timer = QTimer()
+    timer.setInterval(45)
+    def _poll_layer():
+        act = pending_layer[0]
+        if act == 0:
+            return
+        pending_layer[0] = 0
+        if act == 1:
+            view.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+            view.showFullScreen()
+            view.raise_()
+            view.activateWindow()
+        elif act == 2:
+            view.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, False)
+            view.showMinimized()
+    timer.timeout.connect(_poll_layer)
+    timer.start()
 
     return int(app.exec())
 

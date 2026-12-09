@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.13 application runtime */
+/* Main BuildSlateDE v0.7.14 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
 
@@ -6367,6 +6367,34 @@
   let mouseSeqBaselineReady = false;
   let lastCanExitFocused = false;
   let liveGuidePollTimer = null;
+  let guideBackendSyncInFlight = null;
+  let lastWindowFocusAt = 0;
+
+  function isGuideButtonPressed(pad, guideSpec, gmap) {
+    if (!pad) return false;
+    if (isBindingPressed(pad, guideSpec)) return true;
+    if (guideSpec !== 16 && pad.buttons && pad.buttons[16]) {
+      const m = gmap || {};
+      const slot16Claimed = Object.keys(m).some((k) => k !== "guide" && m[k] === 16);
+      if (!slot16Claimed && isBindingPressed(pad, 16)) return true;
+    }
+    return false;
+  }
+
+  function syncGuidePressedLatch(pads) {
+    try {
+      const gpCfg = ui.gamepad || window.LauncherState.defaultUiConfig().gamepad;
+      for (const p of (pads || [])) {
+        if (!p) continue;
+        const gmap = resolveEffectiveMapForPad(p, gpCfg);
+        const guideSpec = gmap.guide !== undefined ? gmap.guide : 16;
+        if (isGuideButtonPressed(p, guideSpec, gmap)) {
+          window._guidePressedLast = true;
+          return;
+        }
+      }
+    } catch (e) {}
+  }
 
   function handleLaunchStatusPayload(data) {
     if (!data || typeof data !== "object") return;
@@ -6388,22 +6416,28 @@
     if (!guideToggleBaselineReady) {
       guideToggleBaselineReady = true;
       lastGuideToggleSeq = seq;
+      if (data.guideOpen && !guideOpen) {
+        syncGuidePressedLatch(getMergedConnectedPads(performance.now()));
+        openGuide(undefined, { fromBackendSync: true });
+      }
       return;
     }
     if (seq > lastGuideToggleSeq) {
       lastGuideToggleSeq = seq;
-      const nowMs = Date.now();
-      if (nowMs - lastGuideToggleAt < GUIDE_TOGGLE_DEBOUNCE_MS) return;
-      lastGuideToggleAt = nowMs;
       const wantOpen = data.guideOpen !== undefined ? Boolean(data.guideOpen) : !guideOpen;
-      if (wantOpen && !guideOpen) openGuide();
-      else if (!wantOpen && guideOpen) closeGuide({ resumeGame: Boolean(launchedSession) });
+      if (wantOpen === guideOpen) return;
+      const nowMs = Date.now();
+      if (nowMs - lastGuideToggleAt < 220) return;
+      lastGuideToggleAt = nowMs;
+      syncGuidePressedLatch(getMergedConnectedPads(performance.now()));
+      if (wantOpen && !guideOpen) openGuide(undefined, { fromBackendSync: true });
+      else if (!wantOpen && guideOpen) closeGuide({ resumeGame: true, fromBackendSync: true });
     }
   }
 
-  function startLiveGuidePoller() {
-    if (liveGuidePollTimer) clearTimeout(liveGuidePollTimer);
-    const tick = async () => {
+  function syncLiveGuideNow() {
+    if (guideBackendSyncInFlight) return guideBackendSyncInFlight;
+    guideBackendSyncInFlight = (async () => {
       try {
         const r = await fetch("/api/launch-status");
         if (r.ok) {
@@ -6411,6 +6445,16 @@
           handleLaunchStatusPayload(data);
         }
       } catch (e) {}
+    })().finally(() => {
+      guideBackendSyncInFlight = null;
+    });
+    return guideBackendSyncInFlight;
+  }
+
+  function startLiveGuidePoller() {
+    if (liveGuidePollTimer) clearTimeout(liveGuidePollTimer);
+    const tick = async () => {
+      await syncLiveGuideNow();
       const fast = Boolean(launchedSession) || (typeof document.hasFocus === "function" && !document.hasFocus());
       liveGuidePollTimer = setTimeout(tick, fast ? 420 : 1400);
     };
@@ -6873,7 +6917,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.13";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.14";
     return {
       mode: "check",
       label: "System Update",
@@ -7857,12 +7901,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.13"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.13"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.14"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.14"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.13";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.14";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -7877,7 +7921,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.13"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.14"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -8300,7 +8344,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.13");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.14");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -10509,7 +10553,7 @@
     updateGuideFocusRing();
   }
 
-  async function openGuide(initialTab) {
+  async function openGuide(initialTab, opts = {}) {
     if (guideOpen) {
       if (initialTab) setGuideSubView(initialTab);
       return;
@@ -10523,7 +10567,7 @@
     const ov = $("#guide-overlay");
     if (ov) ov.classList.remove("hidden");
 
-    if (window.LIBRARY && window.LIBRARY.live) {
+    if (window.LIBRARY && window.LIBRARY.live && !opts.fromBackendSync) {
       fetch("/api/system/guide-layer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -10563,8 +10607,8 @@
       ov.classList.add("hidden");
     }
     syncPerformancePolling();
-    if (window.LIBRARY && window.LIBRARY.live) {
-      const resumeGame = opts.resumeGame !== undefined ? Boolean(opts.resumeGame) : Boolean(launchedSession);
+    if (window.LIBRARY && window.LIBRARY.live && !opts.fromBackendSync) {
+      const resumeGame = opts.resumeGame !== undefined ? Boolean(opts.resumeGame) : true;
       fetch("/api/system/guide-layer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -10729,7 +10773,7 @@
       focBtn.textContent = "Focus";
       focBtn.addEventListener("click", async () => {
         await focusRunningTask(t);
-        closeGuide();
+        closeGuide({ resumeGame: false });
       });
 
       const termBtn = document.createElement("button");
@@ -12215,6 +12259,11 @@
     if (fromPad) document.body.classList.add("pad-active");
     if (splashActive) { skipSplash(); return; }
 
+    if (a === "guide" && !(window.ControllerTester && window.ControllerTester.isListening()) && !oskListenKey) {
+      toggleGuide();
+      return;
+    }
+
     if (window.ControllerTester && window.ControllerTester.isOpen()) {
       if (window.ControllerTester.isListening()) {
         if (a === "back" && !fromPad) window.ControllerTester.cancelListening();
@@ -12234,11 +12283,6 @@
 
     if (window.DesktopShell && window.DesktopShell.isOpen()) {
       window.DesktopShell.handleAction(a);
-      return;
-    }
-
-    if (a === "guide") {
-      toggleGuide();
       return;
     }
 
@@ -12325,7 +12369,7 @@
 
     if (guideOpen) {
       if (a === "settings") {
-        closeGuide();
+        closeGuide({ resumeGame: false });
         openSettings();
         return;
       }
@@ -13896,6 +13940,17 @@
       cancelOskShortcutListening(true);
       return;
     }
+    if (!oskListenKey && (
+      (e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "g")
+      || (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "g")
+      || (e.altKey && !e.ctrlKey && !e.shiftKey && e.key === "Home")
+      || e.key === "XF86HomePage"
+      || e.key === "BrowserHome"
+    )) {
+      e.preventDefault();
+      toggleGuide();
+      return;
+    }
     if (launchedSession && e.key === "Escape" && !guideOpen) {
       e.preventDefault();
       openGuide();
@@ -14038,6 +14093,8 @@
   });
 
   window.addEventListener("focus", () => {
+    lastWindowFocusAt = performance.now();
+    syncLiveGuideNow();
     wakeInputLoop("focus");
   });
 
@@ -14267,11 +14324,17 @@
       const l3Spec = gmap.l3 !== undefined ? gmap.l3 : 10;
       const confirmSpec = gmap.confirm !== undefined ? gmap.confirm : 0;
 
-      // Global Guide button stays active even when launched app is running or backgrounded
-      if (isBindingPressed(p, guideSpec)) {
-        if (!window._guidePressedLast) {
-          window._guidePressedLast = true;
-          toggleGuide();
+      // Global Guide button stays active over apps, games, and modals (wait for initial focus sync if backend is handling raise)
+      if (isGuideButtonPressed(p, guideSpec, gmap)) {
+        if (!oskListenKey && !(testerOpen && window.ControllerTester.isListening())) {
+          if (!window._guidePressedLast) {
+            if (guideBackendSyncInFlight && (now - lastWindowFocusAt < 250)) {
+              // Wait for immediate focus /api/launch-status response so held Guide doesn't double-toggle
+            } else {
+              window._guidePressedLast = true;
+              toggleGuide();
+            }
+          }
         }
       } else {
         window._guidePressedLast = false;
@@ -15561,6 +15624,8 @@
         clearS2AnimPreviewPlayback();
         setBackgroundVideosPaused(true);
       } else {
+        lastWindowFocusAt = performance.now();
+        syncLiveGuideNow();
         syncModalBackdropPerfState();
         syncS2AnimPreview(false);
         wakeInputLoop("visibilitychange");
