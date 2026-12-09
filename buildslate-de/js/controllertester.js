@@ -23,12 +23,43 @@
     { key: "backPaddleRight", label: "Right Back Paddle (R4)", desc: "Right rear grip / Hold for mouse cursor mode" },
   ];
 
+  const WIZARD_STEPS = [
+    { key: "confirm", prompt: "Press A / Bottom Face Button (Confirm)" },
+    { key: "back", prompt: "Press B / Right Face Button (Back)" },
+    { key: "dockShortcut", prompt: "Press X / Left Face Button (Pin / Space)" },
+    { key: "grabAction", prompt: "Press Y / Top Face Button (Grab / Move)" },
+    { key: "prevTab", prompt: "Press LB / Left Bumper" },
+    { key: "nextTab", prompt: "Press RB / Right Bumper" },
+    { key: "lt", prompt: "Pull LT / Left Trigger fully" },
+    { key: "rt", prompt: "Pull RT / Right Trigger fully" },
+    { key: "select", prompt: "Press Select / View / Share" },
+    { key: "settings", prompt: "Press Start / Menu" },
+    { key: "dpadUp", prompt: "Press D-Pad UP" },
+    { key: "dpadDown", prompt: "Press D-Pad DOWN" },
+    { key: "dpadLeft", prompt: "Press D-Pad LEFT" },
+    { key: "dpadRight", prompt: "Press D-Pad RIGHT" },
+    { key: "guide", prompt: "Press Guide / Home button (or Skip)" },
+    { key: "backPaddleLeft", prompt: "Press Left Back Paddle L4 (or Skip)" },
+    { key: "backPaddleRight", prompt: "Press Right Back Paddle R4 (or Skip)" },
+  ];
+
   const PRESETS = [
     {
       id: "standard",
       label: "Standard (SDL / XInput)",
       patch: { confirm: 0, back: 1, dockShortcut: 2, grabAction: 3, prevTab: 4, nextTab: 5, lt: 6, rt: 7, select: 8, settings: 9, sortCards: 11, dpadUp: 12, dpadDown: 13, dpadLeft: 14, dpadRight: 15, guide: 16, backPaddleLeft: 17, backPaddleRight: 18 },
       customized: false,
+    },
+    {
+      id: "dinput-generic",
+      label: "DInput Generic (Hat Axis 9 + Extended B17/18)",
+      patch: {
+        confirm: 1, back: 2, dockShortcut: 0, grabAction: 3, prevTab: 4, nextTab: 5,
+        lt: 6, rt: 7, select: 8, settings: 9, sortCards: 11, guide: 12,
+        dpadUp: "hat:9:up", dpadDown: "hat:9:down", dpadLeft: "hat:9:left", dpadRight: "hat:9:right",
+        backPaddleLeft: 17, backPaddleRight: 18,
+      },
+      customized: true,
     },
     {
       id: "linux-raw-xbox",
@@ -52,6 +83,9 @@
   let openState = false;
   let testMode = false; // OFF by default so menu navigation & click-to-rebind work cleanly
   let listeningKey = null;
+  let wizardState = null; // { active: true, stepIdx: 0, collected: {} }
+  let wizardArmedAt = 0;
+  let diagData = null;
   let rafId = null;
   let idleTimerId = null;
   let padConnBound = false;
@@ -101,10 +135,13 @@
     }
     for (let i = 0; i < axes.length; i++) {
       const v = axes[i];
+      if (i === 8 || i === 9) {
+        if (Math.abs(v) <= 0.02 || Math.abs(v) > 1.05) base[i] = v;
+        continue;
+      }
       if (v <= -0.65 && base[i] > -0.65) base[i] = v;
       else if (v >= 0.65 && base[i] < 0.65 && base[i] > 0.15) base[i] = v;
       else if (Math.abs(v) < 0.2 && Math.abs(base[i]) > 0.65) {
-        // Trigger/axis settled back near centered 0
         if (i < 2) base[i] = 0;
       }
     }
@@ -140,7 +177,7 @@
     return Math.max(0, Math.min(1, sign > 0 ? v : -v));
   }
 
-  function getTriggerStrengthForSpec(pad, spec, fallbackBtnIdx, fallbackAxisIdx) {
+  function getTriggerStrengthForSpec(pad, spec, fallbackBtnIdx, fallbackAxisIdx, customized = false) {
     if (!pad) return 0;
     const rest = getPadRestAxes(pad);
     let val = 0;
@@ -155,11 +192,11 @@
         val = Math.max(val, computeTriggerRatio(pad.axes[ax], rest[ax], sign));
       }
     }
-    if (val < 0.02 && typeof fallbackBtnIdx === "number" && pad.buttons[fallbackBtnIdx]) {
+    if (!customized && val < 0.02 && typeof fallbackBtnIdx === "number" && pad.buttons[fallbackBtnIdx]) {
       const fb = pad.buttons[fallbackBtnIdx];
       val = Math.max(val, fb.pressed ? 1 : (typeof fb.value === "number" ? fb.value : 0));
     }
-    if (val < 0.02 && typeof fallbackAxisIdx === "number" && pad.axes.length > fallbackAxisIdx && (rest[fallbackAxisIdx] ?? 0) <= -0.65) {
+    if (!customized && val < 0.02 && typeof fallbackAxisIdx === "number" && pad.axes.length > fallbackAxisIdx && (rest[fallbackAxisIdx] ?? 0) <= -0.65) {
       val = Math.max(val, computeTriggerRatio(pad.axes[fallbackAxisIdx], rest[fallbackAxisIdx], 1));
     }
     return Math.max(0, Math.min(1, val));
@@ -180,10 +217,13 @@
     return { lx, ly, rx, ry };
   }
 
-  function decodeHatAxes9(hat) {
+  function decodeHatAxes9(hat, restVal) {
     const out = [];
     if (typeof hat !== "number" || !Number.isFinite(hat)) return out;
     if (Math.abs(hat) > 1.05 || Math.abs(hat) <= 0.02) return out;
+    if (typeof restVal === "number" && Number.isFinite(restVal) && Math.abs(restVal) >= 0.92 && Math.abs(restVal) <= 1.05 && Math.abs(hat - restVal) <= 0.14) {
+      return out;
+    }
     const near = (target) => Math.abs(hat - target) <= 0.16;
     if (near(-1.0) || near(-0.714) || near(1.0)) out.push("up");
     if (near(-0.714) || near(-0.428) || near(-0.142)) out.push("right");
@@ -244,7 +284,8 @@
       if (hm) {
         const ax = Number(hm[1]);
         const dir = hm[2];
-        if (ax === 8 || ax === 9) return decodeHatAxes9(pad.axes[ax]).includes(dir);
+        const rest = getPadRestAxes(pad);
+        if (ax === 8 || ax === 9) return decodeHatAxes9(pad.axes[ax], rest[ax]).includes(dir);
       }
     }
     return false;
@@ -281,10 +322,11 @@
     });
 
     // Hat switch on axes[9] (or axes[8] on 9-axis controllers)
+    const restHat = getPadRestAxes(pad);
     if (pad.axes.length >= 10) {
-      for (const dir of decodeHatAxes9(pad.axes[9])) state[dir] = true;
+      for (const dir of decodeHatAxes9(pad.axes[9], restHat[9])) state[dir] = true;
     } else if (pad.axes.length === 9) {
-      for (const dir of decodeHatAxes9(pad.axes[8])) state[dir] = true;
+      for (const dir of decodeHatAxes9(pad.axes[8], restHat[8])) state[dir] = true;
     }
 
     // Raw Linux D-Pad axes[6] / axes[7]
@@ -338,6 +380,9 @@
   }
 
   function getConnectedPads() {
+    if (typeof window.getBuildSlateGamepads === "function") {
+      return window.getBuildSlateGamepads();
+    }
     const raw = navigator.getGamepads ? navigator.getGamepads() : [];
     const list = [];
     for (let i = 0; i < raw.length; i++) {
@@ -349,10 +394,10 @@
   function padHasAnyActivity(p) {
     if (!p) return false;
     if (p.buttons.some((b) => isBtnPressed(b))) return true;
-    if (p.axes.length >= 10 && decodeHatAxes9(p.axes[9]).length > 0) return true;
-    if (p.axes.length === 9 && decodeHatAxes9(p.axes[8]).length > 0) return true;
-    if (p.axes.length >= 8 && (Math.abs(p.axes[6] || 0) > 0.48 || Math.abs(p.axes[7] || 0) > 0.48)) return true;
     const rest = getPadRestAxes(p);
+    if (p.axes.length >= 10 && decodeHatAxes9(p.axes[9], rest[9]).length > 0) return true;
+    if (p.axes.length === 9 && decodeHatAxes9(p.axes[8], rest[8]).length > 0) return true;
+    if (p.axes.length >= 8 && (Math.abs(p.axes[6] || 0) > 0.48 || Math.abs(p.axes[7] || 0) > 0.48)) return true;
     for (let i = 0; i < Math.min(6, p.axes.length); i++) {
       const v = typeof p.axes[i] === "number" ? p.axes[i] : 0;
       const b = typeof rest[i] === "number" ? rest[i] : 0;
@@ -380,21 +425,22 @@
       p.buttons.forEach((b, bIdx) => {
         if (isBtnPressed(b)) buttons.add(bIdx);
       });
+      const restAxes = getPadRestAxes(p).slice();
       const hats = new Set();
       if (p.axes.length >= 10) {
-        decodeHatAxes9(p.axes[9]).forEach((dir) => hats.add("hat:9:" + dir));
+        decodeHatAxes9(p.axes[9], restAxes[9]).forEach((dir) => hats.add("hat:9:" + dir));
       }
       if (p.axes.length === 9) {
-        decodeHatAxes9(p.axes[8]).forEach((dir) => hats.add("hat:8:" + dir));
+        decodeHatAxes9(p.axes[8], restAxes[8]).forEach((dir) => hats.add("hat:8:" + dir));
       }
       const axes = Array.from(p.axes || [], (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0));
-      const restAxes = getPadRestAxes(p).slice();
       map.set(idx, { buttons, hats, axes, restAxes });
     });
     return map;
   }
 
   function armListening(key) {
+    wizardState = null;
     listeningKey = key;
     listenArmedAt = performance.now();
     const snap = snapshotSignalsByPad(getConnectedPads());
@@ -403,8 +449,65 @@
     render();
   }
 
+  function startAutoMapWizard() {
+    listeningKey = null;
+    wizardState = { active: true, stepIdx: 0, collected: {} };
+    wizardArmedAt = performance.now();
+    const snap = snapshotSignalsByPad(getConnectedPads());
+    prevSignalsSnapshot = snap;
+    armBaselineSnapshot = snap;
+    render();
+    wakeLiveDom();
+  }
+
+  function stepWizard(action) {
+    if (!wizardState || !wizardState.active) return;
+    if (action.type === "back") {
+      wizardState.stepIdx = Math.max(0, wizardState.stepIdx - 1);
+      wizardArmedAt = performance.now();
+      const snap = snapshotSignalsByPad(getConnectedPads());
+      prevSignalsSnapshot = snap;
+      armBaselineSnapshot = snap;
+      render();
+      return;
+    }
+    const curStep = WIZARD_STEPS[wizardState.stepIdx];
+    if (action.type === "record" && curStep) {
+      wizardState.collected[curStep.key] = action.spec;
+    }
+    const nextIdx = wizardState.stepIdx + 1;
+    if (nextIdx >= WIZARD_STEPS.length) {
+      if (ctx) {
+        const ui = ctx.getUi();
+        if (!ui.gamepad || typeof ui.gamepad !== "object") {
+          ui.gamepad = window.LauncherState.defaultUiConfig().gamepad;
+        }
+        if (!ui.gamepad.map || typeof ui.gamepad.map !== "object") {
+          ui.gamepad.map = {};
+        }
+        Object.assign(ui.gamepad.map, wizardState.collected);
+        ui.gamepad.customized = true;
+        if (typeof ctx.onSave === "function") ctx.onSave();
+      }
+      const count = Object.keys(wizardState.collected).length;
+      wizardState = null;
+      lastBoundAt = performance.now();
+      focusKey = "ct-wizard";
+      if (window.toast) window.toast(`Auto-Map complete (${count} bindings saved)`);
+      render();
+      return;
+    }
+    wizardState.stepIdx = nextIdx;
+    wizardArmedAt = performance.now();
+    const snap = snapshotSignalsByPad(getConnectedPads());
+    prevSignalsSnapshot = snap;
+    armBaselineSnapshot = snap;
+    render();
+  }
+
   function cancelListening() {
     listeningKey = null;
+    wizardState = null;
     armBaselineSnapshot = new Map();
     render();
   }
@@ -525,7 +628,7 @@
 
   function handleAction(a) {
     if (!openState) return false;
-    if (listeningKey) {
+    if (listeningKey || (wizardState && wizardState.active)) {
       if (a === "back") cancelListening();
       return true;
     }
@@ -567,6 +670,62 @@
     }
   }
 
+  function assessPadDiagnostics(pad) {
+    const name = pad ? String(pad.id || "").toLowerCase() : "";
+    const drv = pad && pad._driver ? String(pad._driver).toLowerCase() : "";
+    const codes = (pad && Array.isArray(pad._evdevKeycodes)) ? pad._evdevKeycodes : [];
+    const btnLen = pad && pad.buttons ? pad.buttons.length : 0;
+    const xoneLoaded = Boolean(diagData && diagData.xoneLoaded);
+    const hasPaddleCodes = Boolean(
+      (pad && pad._hasSeparatePaddles)
+      || btnLen >= 18
+      || codes.some((c) => c === 0x13f || (c >= 0x224 && c <= 0x227) || (c >= 0x2c0 && c <= 0x2cf)),
+    );
+
+    if (!pad) {
+      return {
+        protoLabel: "Waiting for Controller",
+        paddleBadge: xoneLoaded ? "Xbox GIP (xone) Ready" : "DInput Evdev Bridge Active",
+        ok: true,
+        detail: "DirectInput (B0-B31 & BTN_TRIGGER_HAPPY) and Xbox One GIP (xone) separate back paddles are supported automatically once you press any button.",
+      };
+    }
+    if (drv.includes("xone") || drv.includes("xpadneo") || (pad._protocol === "xone-gip")) {
+      return {
+        protoLabel: `Xbox GIP (${drv || "xone"})`,
+        paddleBadge: "L4 / R4 Separate Active ✓",
+        ok: true,
+        detail: "Xbox GIP driver detected. Separate back paddles (P1-P4 / BTN_TRIGGER_HAPPY5-8) are read natively over Linux evdev alongside triggers.",
+      };
+    }
+    if (drv === "xpad" || pad._protocol === "xinput-360" || (pad.mapping === "standard" && (name.includes("xbox 360") || name.includes("xinput")))) {
+      return {
+        protoLabel: drv ? `Xbox 360 XInput (${drv})` : "Xbox 360 XInput",
+        paddleBadge: hasPaddleCodes ? "Separate Grips Detected ✓" : "360 XInput: No USB Paddle Bits",
+        ok: hasPaddleCodes,
+        detail: hasPaddleCodes
+          ? "Extra grip codes detected alongside XInput."
+          : "Xbox 360 XInput USB packets only contain 14 button bits and cannot carry separate L4/R4 back paddles in hardware. Keep DirectInput (mapped via B17/B18 evdev) for independent paddles, or use Xbox One/Elite + Linux 'xone' driver.",
+      };
+    }
+    if (drv.includes("playstation") || name.includes("dualsense") || name.includes("dualshock")) {
+      return {
+        protoLabel: "PlayStation HID",
+        paddleBadge: hasPaddleCodes ? "L4 / R4 Native Evdev ✓" : "Standard DualSense",
+        ok: true,
+        detail: hasPaddleCodes
+          ? "DualSense Edge rear paddles & Fn keys read via hid-playstation evdev."
+          : "PlayStation HID active. Use Auto-Map Wizard below if face/trigger layout differs.",
+      };
+    }
+    return {
+      protoLabel: pad._evdevOnly ? "DInput (Evdev Direct)" : (pad.mapping ? "Standard HID" : "DirectInput / Linux HID"),
+      paddleBadge: hasPaddleCodes ? "L4 / R4 Separate (Evdev B17-B31) ✓" : "Full 32-Slot Evdev Active",
+      ok: true,
+      detail: "DirectInput & evdev pass-through active: extended buttons beyond B16 (L4=B17, R4=B18, BTN_TRIGGER_HAPPY*) map independently. Click Auto-Map Controller to calibrate A/B/LT/RT/D-Pad & paddles.",
+    };
+  }
+
   function render() {
     const modal = $("#ct-modal");
     const sheet = $("#ct-sheet");
@@ -579,15 +738,18 @@
     const activePad = pickDisplayPad(pads);
     const map = resolveTesterPadMap(activePad, rawMap, Boolean(gpCfg.customized));
     const dpadState = extractMergedDpadSignals(pads, map);
+    const diag = assessPadDiagnostics(activePad);
 
-    const btnCount = activePad ? activePad.buttons.length : 18;
+    const btnCount = activePad ? Math.max(20, activePad.buttons.length) : 20;
+    const btnTags = { 17: "L4", 18: "R4", 19: "L5", 20: "R5" };
     const buttonsHtml = Array.from({ length: btnCount }, (_, i) => {
       const b = activePad && activePad.buttons[i];
       const pressed = isBtnPressed(b);
       const val = b ? b.value.toFixed(2) : "0.00";
+      const tag = btnTags[i] ? ` (${btnTags[i]})` : "";
       return `
         <div class="ct-btn-cell ${pressed ? "pressed" : ""}" data-ct-btn="${i}">
-          <span class="ct-btn-idx tabular">B${i}</span>
+          <span class="ct-btn-idx tabular">B${i}${tag}</span>
           <span class="ct-btn-val tabular">${val}</span>
         </div>
       `;
@@ -611,12 +773,15 @@
     }).join("");
 
     const { lx, ly, rx, ry } = getStickAxesValues(activePad);
-    const ltVal = getTriggerStrengthForSpec(activePad, map.lt, 6, 2);
-    const rtVal = getTriggerStrengthForSpec(activePad, map.rt, 7, 5);
+    const ltVal = getTriggerStrengthForSpec(activePad, map.lt, 6, 2, Boolean(gpCfg.customized));
+    const rtVal = getTriggerStrengthForSpec(activePad, map.rt, 7, 5, Boolean(gpCfg.customized));
 
     const mapHtml = BINDINGS.map((b) => {
-      const spec = map[b.key];
-      const isListening = listeningKey === b.key;
+      const spec = (wizardState && wizardState.active && wizardState.collected[b.key] !== undefined)
+        ? wizardState.collected[b.key]
+        : map[b.key];
+      const isWizardCur = Boolean(wizardState && wizardState.active && WIZARD_STEPS[wizardState.stepIdx]?.key === b.key);
+      const isListening = listeningKey === b.key || isWizardCur;
       return `
         <button type="button" class="ct-map-row ${isListening ? "listening" : ""}" data-ct-bind="${b.key}" data-ct-focus="bind-${b.key}">
           <div class="ct-map-info">
@@ -629,6 +794,22 @@
     }).join("");
 
     const dpadActiveDirs = ["up", "down", "left", "right"].filter((d) => dpadState[d]).map((d) => d.toUpperCase());
+    const wizStep = wizardState && wizardState.active ? WIZARD_STEPS[wizardState.stepIdx] : null;
+    const wizardHtml = wizStep
+      ? `
+        <div id="ct-wizard-hud" class="ct-wizard-hud">
+          <div class="ct-wizard-copy">
+            <strong>Auto-Map Step ${wizardState.stepIdx + 1} / ${WIZARD_STEPS.length}</strong>
+            <span>${escapeHtml(wizStep.prompt)}</span>
+          </div>
+          <div class="ct-wizard-actions">
+            <button type="button" id="ct-wiz-back" class="ed-mini">Back</button>
+            <button type="button" id="ct-wiz-skip" class="ed-mini">Skip Step</button>
+            <button type="button" id="ct-wiz-cancel" class="ed-mini">Cancel</button>
+          </div>
+        </div>
+      `
+      : "";
 
     sheet.innerHTML = `
       <header class="ct-head">
@@ -639,15 +820,21 @@
             : "No controller signal detected yet — press any button, trigger, or D-Pad on your controller"}</p>
         </div>
         <div class="ct-head-actions">
-          <button type="button" id="ct-testmode-btn" class="ed-mini ${testMode ? "primary" : ""}" data-ct-focus="ct-testmode">
-            ${testMode ? "Test Mode: ON (Blocking Nav)" : "Test Mode: OFF (Navigate)"}
+          <button type="button" id="ct-wizard-btn" class="ed-mini ${wizStep ? "primary" : ""}" data-ct-focus="ct-wizard" title="Walk through every button, trigger, D-Pad direction, and L4/R4 back paddle">
+            ${wizStep ? "Calibrating…" : "Auto-Map Controller"}
           </button>
+          <button type="button" id="ct-testmode-btn" class="ed-mini ${testMode ? "primary" : ""}" data-ct-focus="ct-testmode">
+            ${testMode ? "Test Mode: ON" : "Test Mode: OFF"}
+          </button>
+          <button type="button" id="ct-preset-dinput-btn" class="ed-mini" data-ct-focus="ct-preset-dinput" title="Generic DirectInput layout (B1=A, B2=B, B0=X, Hat Axis 9 D-Pad, B17/18 Paddles)">DInput Generic</button>
           <button type="button" id="ct-preset-xbox-btn" class="ed-mini" data-ct-focus="ct-preset-xbox" title="Use Linux Raw Xbox evdev indices (B6=Select, B7=Start, Axes 2/5 Triggers, Axes 6/7 D-Pad)">Linux Raw Xbox</button>
           <button type="button" id="ct-preset-hid-btn" class="ed-mini" data-ct-focus="ct-preset-hid" title="Use Android/HID Generic gap indices (B3=X, B4=Y, B6/7=LB/RB, B8/9=LT/RT)">HID Generic</button>
-          <button type="button" id="ct-reset-btn" class="ed-mini" data-ct-focus="ct-reset">Reset Defaults</button>
+          <button type="button" id="ct-reset-btn" class="ed-mini" data-ct-focus="ct-reset">Reset</button>
           <button type="button" id="ct-close-btn" class="ed-mini" data-ct-focus="ct-close">Close</button>
         </div>
       </header>
+
+      ${wizardHtml}
 
       <div id="ct-b-hold-hud" class="ct-b-hold-hud">
         <span id="ct-b-hold-txt">Hold B for 2.0s to exit Tester</span>
@@ -657,6 +844,13 @@
       <div class="ct-body">
         <section class="ct-pane ct-live-pane" aria-label="Live controller state">
           <div class="ct-pane-title">Live Hardware Signals ${testMode ? "· TEST CAPTURE ACTIVE" : "· NAVIGATION ENABLED"}</div>
+          <div class="ct-diag-bar ${diag.ok ? "ok" : "warn"}">
+            <div class="ct-diag-badges">
+              <span class="ct-diag-badge">${escapeHtml(diag.protoLabel)}</span>
+              <span class="ct-diag-badge ${diag.ok ? "ok" : "warn"}">${escapeHtml(diag.paddleBadge)}</span>
+            </div>
+            <p class="ct-diag-note">${escapeHtml(diag.detail)}</p>
+          </div>
           <div class="ct-sticks">
             <div class="ct-stick-box">
               <div class="ct-stick-pad">
@@ -701,7 +895,7 @@
             </div>
           </div>
 
-          <div class="ct-sub-heading">Raw Button Indices (0 – ${btnCount - 1})</div>
+          <div class="ct-sub-heading">Raw &amp; Evdev Button Indices (0 – ${btnCount - 1})</div>
           <div id="ct-btn-grid" class="ct-btn-grid">${buttonsHtml}</div>
 
           <div class="ct-sub-heading">Raw Analog Axes &amp; Hat Switches</div>
@@ -710,11 +904,13 @@
 
         <section class="ct-pane ct-map-pane" aria-label="Input remapping">
           <div class="ct-pane-title">Click-to-Rebind Actions</div>
-          <p class="ct-map-note">${listeningKey
-            ? "Listening for next button, trigger pull, D-Pad direction, or hat/axis… Press any control (Esc to cancel)."
-            : (testMode
-              ? "Test Mode is ON: menu navigation is paused so all controller inputs act as test signals. Click Test Mode OFF or hold B (2.0s) to return."
-              : "Navigate with controller/arrows and press A or click any action to rebind (buttons, analog triggers, or D-Pad axes). Turn Test Mode ON above to test B/D-Pad freely.")}</p>
+          <p class="ct-map-note">${wizStep
+            ? `Auto-Map active: ${escapeHtml(wizStep.prompt)}`
+            : (listeningKey
+              ? "Listening for next button, trigger pull, D-Pad direction, or hat/axis… Press any control (Esc to cancel)."
+              : (testMode
+                ? "Test Mode is ON: menu navigation is paused so all controller inputs act as test signals. Click Test Mode OFF or hold B (2.0s) to return."
+                : "Use Auto-Map Controller for fast DInput setup, or click any row to rebind buttons, analog triggers, D-Pad axes, and L4/R4 back paddles."))}</p>
           <div class="ct-map-list">${mapHtml}</div>
         </section>
       </div>
@@ -749,11 +945,19 @@
       trigRtVal: $("#ct-trig-rt-val"),
     };
 
+    $("#ct-wizard-btn").onclick = () => {
+      if (wizardState && wizardState.active) cancelListening();
+      else startAutoMapWizard();
+    };
+    $("#ct-wiz-back")?.addEventListener("click", () => stepWizard({ type: "back" }));
+    $("#ct-wiz-skip")?.addEventListener("click", () => stepWizard({ type: "skip" }));
+    $("#ct-wiz-cancel")?.addEventListener("click", () => cancelListening());
     $("#ct-testmode-btn").onclick = () => {
       testMode = !testMode;
       focusKey = "ct-testmode";
       render();
     };
+    $("#ct-preset-dinput-btn").onclick = () => applyPreset("dinput-generic");
     $("#ct-preset-xbox-btn").onclick = () => applyPreset("linux-raw-xbox");
     $("#ct-preset-hid-btn").onclick = () => applyPreset("hid-generic");
     $("#ct-close-btn").onclick = () => close();
@@ -828,17 +1032,19 @@
     const gmap = resolveTesterPadMap(activePad, gpCfg.map || {}, Boolean(gpCfg.customized));
 
     if (activePad) {
-      if (!domCache || !domCache.btnGrid || domCache.btnCells.length !== activePad.buttons.length || domCache.axisRows.length !== Math.max(4, activePad.axes.length)) {
+      const targetBtnCells = Math.max(20, activePad.buttons.length);
+      if (!domCache || !domCache.btnGrid || domCache.btnCells.length !== targetBtnCells || domCache.axisRows.length !== Math.max(4, activePad.axes.length)) {
         render();
       } else {
-        activePad.buttons.forEach((b, i) => {
+        for (let i = 0; i < domCache.btnCells.length; i++) {
+          const b = activePad.buttons[i];
           const entry = domCache.btnCells[i];
           const pressed = isBtnPressed(b);
           if (entry) {
             entry.cell.classList.toggle("pressed", pressed);
             if (entry.valEl) entry.valEl.textContent = (b ? b.value : 0).toFixed(2);
           }
-        });
+        }
 
         activePad.axes.forEach((val, i) => {
           const entry = domCache.axisRows[i];
@@ -850,8 +1056,8 @@
         });
 
         const { lx, ly, rx, ry } = getStickAxesValues(activePad);
-        const ltVal = getTriggerStrengthForSpec(activePad, gmap.lt, 6, 2);
-        const rtVal = getTriggerStrengthForSpec(activePad, gmap.rt, 7, 5);
+        const ltVal = getTriggerStrengthForSpec(activePad, gmap.lt, 6, 2, Boolean(gpCfg.customized));
+        const rtVal = getTriggerStrengthForSpec(activePad, gmap.rt, 7, 5, Boolean(gpCfg.customized));
         if (domCache.dotL) domCache.dotL.style.transform = `translate(${(lx * 34).toFixed(1)}px, ${(ly * 34).toFixed(1)}px)`;
         if (domCache.dotR) domCache.dotR.style.transform = `translate(${(rx * 34).toFixed(1)}px, ${(ry * 34).toFixed(1)}px)`;
         if (domCache.xyL) domCache.xyL.textContent = `${lx.toFixed(2)}, ${ly.toFixed(2)}`;
@@ -889,9 +1095,16 @@
         armBaselineSnapshot = new Map();
         applyBinding(listeningKey, detected);
       }
+    } else if (wizardState && wizardState.active && performance.now() - wizardArmedAt > 200) {
+      const currentMap = snapshotSignalsByPad(pads);
+      const detected = detectNewBindingFromSnapshots(prevSignalsSnapshot, currentMap, armBaselineSnapshot);
+      prevSignalsSnapshot = currentMap;
+      if (detected !== null) {
+        stepWizard({ type: "record", spec: detected });
+      }
     }
 
-    if (listeningKey || testMode || pads.length > 0) {
+    if (listeningKey || (wizardState && wizardState.active) || testMode || pads.length > 0) {
       rafId = requestAnimationFrame(updateLiveDom);
     } else {
       idleTimerId = setTimeout(updateLiveDom, 150);
@@ -924,14 +1137,28 @@
     openState = true;
     testMode = false; // Default OFF so user can navigate & select actions cleanly
     listeningKey = null;
-    focusKey = "ct-testmode";
+    wizardState = null;
+    focusKey = (appCtx && appCtx.startWizard) ? "ct-wizard" : "ct-testmode";
     domCache = null;
     setKbListeners(true);
     setPadConnListener(true);
     const modal = $("#ct-modal");
     if (modal) modal.classList.remove("hidden");
-    render();
-    wakeLiveDom();
+    fetch("/api/gamepad/diagnostics")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && d.ok) {
+          diagData = d;
+          if (openState) render();
+        }
+      })
+      .catch(() => {});
+    if (appCtx && appCtx.startWizard) {
+      startAutoMapWizard();
+    } else {
+      render();
+      wakeLiveDom();
+    }
   }
 
   function close() {
@@ -939,6 +1166,7 @@
     openState = false;
     testMode = false;
     listeningKey = null;
+    wizardState = null;
     domCache = null;
     setKbListeners(false);
     setPadConnListener(false);
@@ -960,6 +1188,7 @@
     handleAction,
     updateBHoldProgress,
     cancelListening,
-    isListening: () => Boolean(listeningKey),
+    startAutoMapWizard,
+    isListening: () => Boolean(listeningKey || (wizardState && wizardState.active)),
   };
 })();

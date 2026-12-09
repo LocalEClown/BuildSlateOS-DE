@@ -1063,8 +1063,16 @@ export function resolveAnalogDirectionWithHysteresis(
   };
 }
 
-export function decodeHatSwitch(axisVal: number | undefined | null): DirectionState {
+export function decodeHatSwitch(
+  axisVal: number | undefined | null,
+  restVal?: number | undefined | null,
+): DirectionState {
   if (typeof axisVal !== 'number' || !Number.isFinite(axisVal) || axisVal > 1.05 || axisVal < -1.05 || Math.abs(axisVal) < 0.02) {
+    return { left: false, right: false, up: false, down: false };
+  }
+  // Some Linux HID/DInput drivers leave an idle hat switch parked at +1.0 or -1.0 instead of +3.2857.
+  // When baseline rest for the hat axis is >= 0.92 in magnitude, treat staying at that rest point as idle.
+  if (typeof restVal === 'number' && Number.isFinite(restVal) && Math.abs(restVal) >= 0.92 && Math.abs(restVal) <= 1.05 && Math.abs(axisVal - restVal) <= 0.14) {
     return { left: false, right: false, up: false, down: false };
   }
   const near = (target: number) => Math.abs(axisVal - target) <= 0.16;
@@ -1131,6 +1139,26 @@ export const DEFAULT_GAMEPAD_MAP: GamepadButtonMap = {
   backPaddleRight: 18,
 };
 
+export const DINPUT_GENERIC_GAMEPAD_MAP: GamepadButtonMap = {
+  confirm: 1,
+  back: 2,
+  dockShortcut: 0,
+  grabAction: 3,
+  prevTab: 4,
+  nextTab: 5,
+  lt: 6,
+  rt: 7,
+  select: 8,
+  settings: 9,
+  dpadUp: 'hat:9:up',
+  dpadDown: 'hat:9:down',
+  dpadLeft: 'hat:9:left',
+  dpadRight: 'hat:9:right',
+  guide: 12,
+  backPaddleLeft: 17,
+  backPaddleRight: 18,
+};
+
 export function isValidGamepadBinding(val: unknown): val is GamepadBindingSpec {
   if (typeof val === 'number' && Number.isInteger(val) && val >= 0 && val <= 31) {
     return true;
@@ -1188,7 +1216,8 @@ export function isGamepadBindingPressed(
     if (hm) {
       const ax = Number(hm[1]);
       const dir = hm[2] as 'up' | 'down' | 'left' | 'right';
-      return decodeHatSwitch(axes[ax])[dir];
+      const restVal = restAxes ? restAxes[ax] : undefined;
+      return decodeHatSwitch(axes[ax], restVal)[dir];
     }
   }
   return false;
@@ -1276,6 +1305,235 @@ export function decodeAxisPairDpad(axisX?: number | null, axisY?: number | null,
   };
 }
 
+export function mapEvdevKeycodeToSlot(code: number, presentCodes?: ReadonlyArray<number>): number | null {
+  if (code === 0x130) return 0; // BTN_SOUTH (A)
+  if (code === 0x131) return 1; // BTN_EAST (B)
+  if (code === 0x134) return 2; // BTN_WEST (X)
+  if (code === 0x133) return 3; // BTN_NORTH (Y)
+  if (code === 0x136) return 4; // BTN_TL (LB)
+  if (code === 0x137) return 5; // BTN_TR (RB)
+  if (code === 0x138) return 6; // BTN_TL2 (LT)
+  if (code === 0x139) return 7; // BTN_TR2 (RT)
+  if (code === 0x13a) return 8; // BTN_SELECT
+  if (code === 0x13b) return 9; // BTN_START
+  if (code === 0x13d) return 10; // BTN_THUMBL (L3)
+  if (code === 0x13e) return 11; // BTN_THUMBR (R3)
+  if (code === 0x220) return 12; // BTN_DPAD_UP
+  if (code === 0x221) return 13; // BTN_DPAD_DOWN
+  if (code === 0x222) return 14; // BTN_DPAD_LEFT
+  if (code === 0x223) return 15; // BTN_DPAD_RIGHT
+  if (code === 0x13c) return 16; // BTN_MODE (Guide)
+
+  // Separate Back Paddles / Grips (Linux kernel >=6.x + xone + hid-steam + hid-playstation + DInput)
+  if (code === 0x224 || code === 0x13f) return 17; // BTN_GRIPL -> L4
+  if (code === 0x225) return 18; // BTN_GRIPR -> R4
+  if (code === 0x226) return 19; // BTN_GRIPL2 -> L5
+  if (code === 0x227) return 20; // BTN_GRIPR2 -> R5
+
+  const hasHappy1to4 = Boolean(presentCodes && presentCodes.some((c) => c >= 0x2c0 && c <= 0x2c3));
+  // Xbox One/Elite GIP (xone driver) maps paddles P1..P4 to BTN_TRIGGER_HAPPY5..8 (0x2c4..0x2c7)
+  if (code >= 0x2c4 && code <= 0x2c7) {
+    return hasHappy1to4 ? 21 + (code - 0x2c4) : 17 + (code - 0x2c4);
+  }
+  if (code >= 0x2c0 && code <= 0x2c3) {
+    return 17 + (code - 0x2c0);
+  }
+  if (code >= 0x2c8 && code <= 0x2cf) {
+    return 23 + (code - 0x2c8);
+  }
+  if (code === 0x132) return 21; // BTN_C
+  if (code === 0x135) return 22; // BTN_Z
+
+  // Legacy DirectInput joystick buttons BTN_TRIGGER..BTN_DEAD (0x120..0x12f)
+  if (code >= 0x120 && code <= 0x12f) {
+    return code - 0x120;
+  }
+  return null;
+}
+
+export interface ControllerProtocolAssessment {
+  protocol: 'xone-gip' | 'dinput' | 'xinput-360' | 'playstation' | 'nintendo' | 'steam' | 'standard';
+  protocolLabel: string;
+  hasSeparatePaddles: boolean;
+  paddleSource: 'xone-gip' | 'dinput-evdev' | 'hid-playstation' | 'hid-steam' | 'web-gamepad-ext' | 'none';
+  xinputPaddleExplanation: string;
+}
+
+export function classifyControllerProtocol(info: {
+  name?: string;
+  mapping?: string;
+  driver?: string;
+  vendor?: string;
+  product?: string;
+  evdevKeycodes?: ReadonlyArray<number>;
+  buttonsCount?: number;
+}): ControllerProtocolAssessment {
+  const name = String(info.name || '').toLowerCase();
+  const driver = String(info.driver || '').toLowerCase();
+  const vendor = String(info.vendor || '').toLowerCase().replace(/^0x/, '');
+  const codes = info.evdevKeycodes || [];
+  const btnCount = Number(info.buttonsCount || 0);
+
+  const hasExtendedPaddleCode = codes.some(
+    (c) => c === 0x13f || (c >= 0x224 && c <= 0x227) || (c >= 0x2c0 && c <= 0x2cf) || c === 0x132 || c === 0x135,
+  );
+  const hasExtendedWebBtn = btnCount >= 18;
+
+  if (driver.includes('xone') || driver.includes('xpadneo')) {
+    return {
+      protocol: 'xone-gip',
+      protocolLabel: `Xbox GIP (${driver})`,
+      hasSeparatePaddles: hasExtendedPaddleCode || hasExtendedWebBtn || driver.includes('xone'),
+      paddleSource: hasExtendedPaddleCode || driver.includes('xone') ? 'xone-gip' : 'none',
+      xinputPaddleExplanation: hasExtendedPaddleCode
+        ? 'Separate back paddles active via Xbox GIP evdev keycodes (BTN_TRIGGER_HAPPY5-8).'
+        : 'Xbox GIP driver loaded. Elite / GIP back paddles expose separate evdev events automatically when unmapped in onboard profile.',
+    };
+  }
+
+  if (driver.includes('playstation') || vendor === '054c' || name.includes('dualsense') || name.includes('dualshock')) {
+    return {
+      protocol: 'playstation',
+      protocolLabel: 'PlayStation HID (DualSense / DualShock)',
+      hasSeparatePaddles: hasExtendedPaddleCode || hasExtendedWebBtn,
+      paddleSource: hasExtendedPaddleCode ? 'hid-playstation' : (hasExtendedWebBtn ? 'web-gamepad-ext' : 'none'),
+      xinputPaddleExplanation: hasExtendedPaddleCode
+        ? 'DualSense Edge function & rear paddles detected natively over Linux hid-playstation evdev.'
+        : 'PlayStation HID controller active; rear paddles appear automatically on DualSense Edge hardware.',
+    };
+  }
+
+  if (driver.includes('steam') || name.includes('steam') || vendor === '28de') {
+    return {
+      protocol: 'steam',
+      protocolLabel: 'Steam / Deck Input',
+      hasSeparatePaddles: hasExtendedPaddleCode || hasExtendedWebBtn,
+      paddleSource: hasExtendedPaddleCode ? 'hid-steam' : (hasExtendedWebBtn ? 'web-gamepad-ext' : 'none'),
+      xinputPaddleExplanation: 'Steam Controller / Steam Deck L4/R4/L5/R5 grip buttons exposed via Linux evdev.',
+    };
+  }
+
+  if (driver.includes('nintendo') || vendor === '057e' || name.includes('switch') || name.includes('pro controller')) {
+    return {
+      protocol: 'nintendo',
+      protocolLabel: 'Nintendo Switch HID',
+      hasSeparatePaddles: hasExtendedPaddleCode || hasExtendedWebBtn,
+      paddleSource: hasExtendedPaddleCode ? 'dinput-evdev' : (hasExtendedWebBtn ? 'web-gamepad-ext' : 'none'),
+      xinputPaddleExplanation: 'Switch / 8BitDo Switch mode uses hid-nintendo evdev mapping.',
+    };
+  }
+
+  const looksXbox360Xpad =
+    driver === 'xpad'
+    || name.includes('xbox 360')
+    || name.includes('x-box 360')
+    || (info.mapping === 'standard' && (vendor === '045e' || name.includes('xinput') || name.includes('xbox')));
+
+  if (looksXbox360Xpad) {
+    return {
+      protocol: 'xinput-360',
+      protocolLabel: driver ? `Xbox 360 XInput (${driver})` : 'Xbox 360 XInput',
+      hasSeparatePaddles: hasExtendedPaddleCode || hasExtendedWebBtn,
+      paddleSource: hasExtendedPaddleCode ? 'dinput-evdev' : (hasExtendedWebBtn ? 'web-gamepad-ext' : 'none'),
+      xinputPaddleExplanation: hasExtendedPaddleCode
+        ? 'Separate grip keycodes detected alongside XInput.'
+        : 'Standard Xbox 360 XInput packets only contain 14 buttons and 0 back-paddle bits. Most third-party controllers cannot send separate L4/R4 signals in 360 XInput unless switched to Xbox One GIP (xone driver), a vendor companion HID mode, or DirectInput.',
+    };
+  }
+
+  if (!info.mapping || info.mapping !== 'standard' || name.includes('dinput') || name.includes('directinput') || codes.some((c) => c >= 0x120 && c <= 0x12f)) {
+    return {
+      protocol: 'dinput',
+      protocolLabel: driver ? `DirectInput / HID (${driver})` : 'DirectInput / Linux HID',
+      hasSeparatePaddles: hasExtendedPaddleCode || hasExtendedWebBtn || btnCount >= 14,
+      paddleSource: hasExtendedPaddleCode ? 'dinput-evdev' : (hasExtendedWebBtn ? 'web-gamepad-ext' : 'none'),
+      xinputPaddleExplanation: 'DirectInput exposes all extended evdev buttons (B0-B31 & BTN_TRIGGER_HAPPY) directly through BuildSlateDE Linux evdev.',
+    };
+  }
+
+  return {
+    protocol: 'standard',
+    protocolLabel: 'Standard W3C Gamepad',
+    hasSeparatePaddles: hasExtendedPaddleCode || hasExtendedWebBtn,
+    paddleSource: hasExtendedPaddleCode ? 'dinput-evdev' : (hasExtendedWebBtn ? 'web-gamepad-ext' : 'none'),
+    xinputPaddleExplanation: 'Standard W3C browser gamepad active. Use DInput or Xbox GIP (xone) for separate L4/R4 back-paddle events.',
+  };
+}
+
+export interface CalibrationStepSpec {
+  key: keyof GamepadButtonMap;
+  prompt: string;
+  optional?: boolean;
+}
+
+export const WIZARD_CALIBRATION_STEPS: ReadonlyArray<CalibrationStepSpec> = [
+  { key: 'confirm', prompt: 'Press A / Bottom Face Button (Confirm)' },
+  { key: 'back', prompt: 'Press B / Right Face Button (Back)' },
+  { key: 'dockShortcut', prompt: 'Press X / Left Face Button (Pin / Space)' },
+  { key: 'grabAction', prompt: 'Press Y / Top Face Button (Grab / Move)' },
+  { key: 'prevTab', prompt: 'Press LB / Left Bumper' },
+  { key: 'nextTab', prompt: 'Press RB / Right Bumper' },
+  { key: 'lt', prompt: 'Pull LT / Left Trigger fully' },
+  { key: 'rt', prompt: 'Pull RT / Right Trigger fully' },
+  { key: 'select', prompt: 'Press Select / View / Share' },
+  { key: 'settings', prompt: 'Press Start / Menu' },
+  { key: 'dpadUp', prompt: 'Press D-Pad UP' },
+  { key: 'dpadDown', prompt: 'Press D-Pad DOWN' },
+  { key: 'dpadLeft', prompt: 'Press D-Pad LEFT' },
+  { key: 'dpadRight', prompt: 'Press D-Pad RIGHT' },
+  { key: 'guide', prompt: 'Press Guide / Home button (or Skip)', optional: true },
+  { key: 'backPaddleLeft', prompt: 'Press Left Back Paddle L4 (or Skip)', optional: true },
+  { key: 'backPaddleRight', prompt: 'Press Right Back Paddle R4 (or Skip)', optional: true },
+];
+
+export interface CalibrationWizardState {
+  active: boolean;
+  stepIdx: number;
+  collected: Partial<GamepadButtonMap>;
+  completed: boolean;
+}
+
+export function createCalibrationWizardState(): CalibrationWizardState {
+  return {
+    active: true,
+    stepIdx: 0,
+    collected: {},
+    completed: false,
+  };
+}
+
+export function advanceCalibrationWizard(
+  state: CalibrationWizardState,
+  action: { type: 'record'; spec: GamepadBindingSpec } | { type: 'skip' } | { type: 'back' },
+): CalibrationWizardState {
+  if (!state.active || state.completed) return state;
+  const total = WIZARD_CALIBRATION_STEPS.length;
+  if (action.type === 'back') {
+    const prevIdx = Math.max(0, state.stepIdx - 1);
+    return { ...state, stepIdx: prevIdx };
+  }
+  const curStep = WIZARD_CALIBRATION_STEPS[state.stepIdx];
+  const nextCollected = { ...state.collected };
+  if (action.type === 'record' && curStep && isValidGamepadBinding(action.spec)) {
+    nextCollected[curStep.key] = action.spec;
+  }
+  const nextIdx = state.stepIdx + 1;
+  if (nextIdx >= total) {
+    return {
+      active: false,
+      stepIdx: total,
+      collected: nextCollected,
+      completed: true,
+    };
+  }
+  return {
+    active: true,
+    stepIdx: nextIdx,
+    collected: nextCollected,
+    completed: false,
+  };
+}
+
 export function resolveEffectiveGamepadMap(
   pad: { mapping?: string; buttonsCount?: number; axesCount?: number } | null | undefined,
   savedMap?: Partial<GamepadButtonMap>,
@@ -1290,7 +1548,6 @@ export function resolveEffectiveGamepadMap(
   const r2 = restAxes && typeof restAxes[2] === 'number' ? restAxes[2] : 0;
   const r5 = restAxes && typeof restAxes[5] === 'number' ? restAxes[5] : 0;
   // Linux kernel xpad / raw Xbox evdev signature (10-12 buttons, >=8 axes or -1-resting triggers)
-  // Do NOT scramble >=13 button WebKitGTK raw pads into Android HID gap indices automatically.
   if (isRaw && btnCount >= 10 && btnCount <= 12 && (axisCount >= 8 || (axisCount >= 6 && (r2 <= -0.65 || r5 <= -0.65)))) {
     return {
       ...base,

@@ -74,6 +74,12 @@ import {
   sanitizeProcessTokens,
   resolveFlathubIconUrl,
   resolveRecentLaunchFocusIndex,
+  DINPUT_GENERIC_GAMEPAD_MAP,
+  mapEvdevKeycodeToSlot,
+  classifyControllerProtocol,
+  WIZARD_CALIBRATION_STEPS,
+  createCalibrationWizardState,
+  advanceCalibrationWizard,
   type LibraryItem,
   type RowConfig,
 } from './launcherLogic';
@@ -882,6 +888,83 @@ test('v0.7.12 raw WebKitGTK gamepad mapping, -1/+1 trigger baselines, analog but
   const btnOnly = { buttons: [2], hats: [], axes: [0, 0, -1, 0, 0, -1, 0, 0] };
   assert.equal(detectGamepadSignalTransition(armedBase, btnOnly, armedBase), 2);
 });
+
+test('v0.7.13 stationary +1.0 hat guard, evdev paddle keycode slots, XInput/DInput classifier, and Auto-Map wizard', () => {
+  // Stationary +1.0 hat on DInput resting baseline must NOT emit spurious up+left
+  assert.deepEqual(decodeHatSwitch(1.0, 1.0), { left: false, right: false, up: false, down: false });
+  assert.deepEqual(decodeHatSwitch(-1.0, 1.0), { left: false, right: false, up: true, down: false });
+  assert.deepEqual(decodeHatSwitch(-0.428, 1.0), { left: false, right: true, up: false, down: false });
+  assert.equal(isGamepadBindingPressed([], [0, 0, 0, 0, 0, 0, 0, 0, 0, 1.0], 'hat:9:up', [0, 0, 0, 0, 0, 0, 0, 0, 0, 1.0]), false);
+
+  // Evdev keycodes -> slots (including xone BTN_TRIGGER_HAPPY5..8 and DualSense/Steam BTN_GRIPL/R + legacy 0x120 DInput)
+  assert.equal(mapEvdevKeycodeToSlot(0x2c4, [0x130, 0x131, 0x2c4, 0x2c5]), 17);
+  assert.equal(mapEvdevKeycodeToSlot(0x2c5, [0x130, 0x131, 0x2c4, 0x2c5]), 18);
+  assert.equal(mapEvdevKeycodeToSlot(0x224), 17);
+  assert.equal(mapEvdevKeycodeToSlot(0x225), 18);
+  assert.equal(mapEvdevKeycodeToSlot(0x120), 0);
+  assert.equal(mapEvdevKeycodeToSlot(0x12d), 13);
+  assert.equal(DINPUT_GENERIC_GAMEPAD_MAP.dpadUp, 'hat:9:up');
+
+  // Controller protocol classifier accuracy
+  const x360 = classifyControllerProtocol({
+    name: 'Microsoft Xbox 360 Controller',
+    mapping: 'standard',
+    driver: 'xpad',
+    vendor: '045e',
+    evdevKeycodes: [0x130, 0x131, 0x133, 0x134],
+    buttonsCount: 17,
+  });
+  assert.equal(x360.protocol, 'xinput-360');
+  assert.equal(x360.hasSeparatePaddles, false);
+
+  const xoneElite = classifyControllerProtocol({
+    name: 'Microsoft Xbox Series Elite 2',
+    driver: 'xone-gip',
+    vendor: '045e',
+    evdevKeycodes: [0x130, 0x131, 0x2c4, 0x2c5, 0x2c6, 0x2c7],
+    buttonsCount: 21,
+  });
+  assert.equal(xoneElite.protocol, 'xone-gip');
+  assert.equal(xoneElite.hasSeparatePaddles, true);
+  assert.equal(xoneElite.paddleSource, 'xone-gip');
+
+  const dinputPad = classifyControllerProtocol({
+    name: '8BitDo Ultimate 2.4g DInput',
+    mapping: '',
+    driver: 'hid-generic',
+    evdevKeycodes: [0x130, 0x131, 0x2c0, 0x2c1],
+    buttonsCount: 19,
+  });
+  assert.equal(dinputPad.protocol, 'dinput');
+  assert.equal(dinputPad.hasSeparatePaddles, true);
+  assert.equal(dinputPad.paddleSource, 'dinput-evdev');
+
+  // Auto-Map Calibration Wizard walks through steps, handles skip & back, and completes with collected patch
+  let wiz = createCalibrationWizardState();
+  assert.equal(wiz.active, true);
+  assert.equal(wiz.stepIdx, 0);
+  wiz = advanceCalibrationWizard(wiz, { type: 'record', spec: 1 }); // A -> B1
+  wiz = advanceCalibrationWizard(wiz, { type: 'record', spec: 2 }); // B -> B2
+  wiz = advanceCalibrationWizard(wiz, { type: 'back' }); // step back to B
+  assert.equal(wiz.stepIdx, 1);
+  wiz = advanceCalibrationWizard(wiz, { type: 'record', spec: 0 }); // overwrite B -> B0
+  for (let i = 2; i < WIZARD_CALIBRATION_STEPS.length; i++) {
+    if (WIZARD_CALIBRATION_STEPS[i].key === 'lt') {
+      wiz = advanceCalibrationWizard(wiz, { type: 'record', spec: 'axis:3:+1' });
+    } else if (WIZARD_CALIBRATION_STEPS[i].key === 'backPaddleLeft') {
+      wiz = advanceCalibrationWizard(wiz, { type: 'record', spec: 17 });
+    } else {
+      wiz = advanceCalibrationWizard(wiz, { type: 'skip' });
+    }
+  }
+  assert.equal(wiz.completed, true);
+  assert.equal(wiz.active, false);
+  assert.equal(wiz.collected.confirm, 1);
+  assert.equal(wiz.collected.back, 0);
+  assert.equal(wiz.collected.lt, 'axis:3:+1');
+  assert.equal(wiz.collected.backPaddleLeft, 17);
+});
+
 
 
 

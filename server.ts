@@ -43,7 +43,7 @@ import {
 } from './src/logic/desktopLogic';
 
 const PORT = 3000;
-const APP_VERSION = '0.7.12';
+const APP_VERSION = '0.7.13';
 const ROOT = process.cwd();
 const LAUNCHER_DIR = path.resolve(ROOT, 'buildslate-de');
 const DEMO_ART_DIR = path.resolve(ROOT, 'public', 'demo-art');
@@ -1746,10 +1746,26 @@ app.get('/api/gamepad-state', (_req: Request, res: Response) => {
     ok: true,
     connected: false,
     name: '',
+    driver: '',
+    vendor: '',
+    product: '',
+    protocol: 'standard',
+    hasSeparatePaddles: false,
+    paddleSource: 'none',
+    evdevKeycodes: [],
     index: 0,
     axes: [0, 0, 0, 0],
-    buttons: new Array(17).fill(0),
+    buttons: new Array(32).fill(0),
     timestamp: Date.now(),
+  });
+});
+
+app.get('/api/gamepad/diagnostics', (_req: Request, res: Response) => {
+  res.json({
+    ok: true,
+    xoneLoaded: false,
+    xpadLoaded: false,
+    devices: [],
   });
 });
 

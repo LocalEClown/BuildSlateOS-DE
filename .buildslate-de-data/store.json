@@ -115,24 +115,22 @@
       "customized": true,
       "oskCustomized": false,
       "map": {
-        "confirm": 0,
-        "back": 1,
-        "dockShortcut": 2,
+        "confirm": 1,
+        "back": 2,
+        "dockShortcut": 0,
         "grabAction": 3,
         "prevTab": 4,
         "nextTab": 5,
-        "lt": "axis:2:+1",
-        "rt": "axis:5:+1",
+        "lt": 6,
+        "rt": 7,
         "select": 8,
         "settings": 9,
-        "l3": 10,
-        "r3": 11,
         "sortCards": 11,
-        "dpadUp": 12,
-        "dpadDown": 13,
-        "dpadLeft": 14,
-        "dpadRight": 15,
-        "guide": 16,
+        "guide": 12,
+        "dpadUp": "hat:9:up",
+        "dpadDown": "hat:9:down",
+        "dpadLeft": "hat:9:left",
+        "dpadRight": "hat:9:right",
         "backPaddleLeft": 17,
         "backPaddleRight": 18
       },
@@ -326,49 +324,24 @@
   "mediaOverrides": {
     "steam-1145360": {
       "logo": "/api/cached-media/logo-d1dbf6673c20ce35d22b.png",
-      "hero": "/api/cached-media/hero-d0851a4f84b48f8e508b.webp",
-      "grid": "/api/cached-media/grid-3f2505155b54e48d1de5.webp",
       "music": "/api/cached-media/music-0baf4f8c3ca3cda41fe8.mp4"
     },
     "steam-504230": {
       "logo": "/api/cached-media/logo-511e7f0c8a454cf7bf12.png",
-      "grid": "/api/cached-media/grid-c921c89db0c9cfe95636.webp",
-      "hero": "/api/cached-media/hero-08f7d4a17ae4bc42ee25.webp",
       "music": "/api/cached-media/music-f68c9c4ae95c48251cfe.mp4"
     },
     "steam-367520": {
       "logo": "/api/cached-media/logo-6b663152112d9076c3fb.png",
-      "hero": "/api/cached-media/hero-e81b1afbf03ca569a6f9.webp",
-      "grid": "/api/cached-media/grid-25ce805ba80a3ff37ffb.webp",
       "music": "/api/cached-media/music-5fa3282465b2b3b1f9c1.mp4"
     },
     "shortcut-1495134320": {
       "logo": "/api/cached-media/logo-91ebfe36133aff6d1504.png",
-      "hero": "/api/cached-media/hero-e31582a1946823a29e85.jpg",
-      "grid": "/api/cached-media/grid-3181373a046c19aff21e.png",
       "music": "/api/cached-media/music-736b3bb7bd347ff11a24.m4a"
     },
-    "shortcut-2147483649": {
-      "logo": "/api/cached-media/logo-76f6a00a84e886a12733.png",
-      "hero": "/api/cached-media/hero-516576c40561022ab998.png",
-      "grid": "/api/cached-media/grid-264c42cfd1da17d6dd38.png",
-      "music": "/api/cached-media/music-890da6ff6a4449a84e6d.mp3"
-    },
-    "es-de": {
-      "grid": "/api/cached-media/grid-18c31eded45f0d793e6f.png",
-      "logo": "/api/cached-media/logo-ade2d3f5be143400a039.png",
-      "hero": "/api/cached-media/hero-7c4e6bb293ad5150db07.png"
-    },
-    "app-youtube": {
-      "logo": "/api/cached-media/logo-8734337f91517fa764f8.png",
-      "grid": "/api/cached-media/grid-36dfcbe687df4a5263c7.png",
-      "hero": "/api/cached-media/hero-55f819b5a34db93f06d5.png"
-    },
-    "app-twitch": {
-      "hero": "/api/cached-media/hero-4071275ccd5796a2211e.png",
-      "logo": "/api/cached-media/logo-2539348597fa55a38ec5.png",
-      "grid": "/api/cached-media/grid-c8337bc6d344daea1bc6.png"
-    }
+    "shortcut-2147483649": {},
+    "es-de": {},
+    "app-youtube": {},
+    "app-twitch": {}
   },
   "titleOverrides": {},
   "descriptionOverrides": {},
@@ -510,7 +483,7 @@
       "status": "ok",
       "title": "No Shade in the Shadow of The Cross — Carrie & Lowell (Preview)",
       "source": "OST Preview (30s)",
-      "url": "/api/cached-media/music-890da6ff6a4449a84e6d.mp3",
+      "url": "/api/theme/proxy?url=https%3A%2F%2Fcdnt-preview.dzcdn.net%2Fapi%2F1%2F1%2F5%2Fb%2F3%2F0%2F5b3a2ec1fe030500399387796633ad09.mp3%3Fhdnea%3Dexp%3D1796717003~acl%3D%2Fapi%2F1%2F1%2F5%2Fb%2F3%2F0%2F5b3a2ec1fe030500399387796633ad09.mp3*~data%3Duser_id%3D0%2Capplication_id%3D42~hmac%3D68c6793971a0af071ad663cbd8143e97a019649712e3d142e95e82156d56221a",
       "candidates": [
         {
           "title": "No Shade in the Shadow of The Cross — Carrie & Lowell (Preview)",
@@ -534,30 +507,9 @@
     "https://cdn2.steamgriddb.com/logo/6d4e59d5963286dfe2e696258bb10d1c.png": "logo-6b663152112d9076c3fb.png",
     "https://cdn2.steamgriddb.com/logo/be37636fec7514e291c13c1024c56a9b.png": "logo-91ebfe36133aff6d1504.png",
     "https://cdn2.steamgriddb.com/logo/2eace51d8f796d04991c831a07059758.png": "logo-511e7f0c8a454cf7bf12.png",
-    "https://cdn2.steamgriddb.com/hero/34f9679482b481012016f1f5c8b977f0.png": "hero-4071275ccd5796a2211e.png",
-    "https://cdn2.steamgriddb.com/grid/4bda1feb4483daadb4bd936ec0f74dff.png": "grid-18c31eded45f0d793e6f.png",
-    "https://cdn2.steamgriddb.com/logo/b84cafda1c18544586db506f689a4e59.png": "logo-2539348597fa55a38ec5.png",
-    "https://cdn2.steamgriddb.com/logo/73ae3588cf5a856b40d8df12292e02d1.png": "logo-ade2d3f5be143400a039.png",
-    "https://cdn2.steamgriddb.com/grid/56301770ec2dabff4013995719db18e3.png": "grid-c8337bc6d344daea1bc6.png",
-    "https://cdn2.steamgriddb.com/logo/abc2f9069fe74a350deb2258bb46a9dd.png": "logo-8734337f91517fa764f8.png",
-    "https://cdn2.steamgriddb.com/logo/97adbcd253402895e56cdeceb5f4ca29.png": "logo-76f6a00a84e886a12733.png",
-    "https://cdn2.steamgriddb.com/grid/e945201fe668e28940b38402ecef5c27.png": "grid-36dfcbe687df4a5263c7.png",
-    "https://cdn2.steamgriddb.com/hero/ba732215dc6b33c4345c00383334a5e2.png": "hero-55f819b5a34db93f06d5.png",
-    "https://cdn2.steamgriddb.com/hero/aa7fd0f3b5f92d9ad962b8b8af70701d.png": "hero-7c4e6bb293ad5150db07.png",
-    "https://cdn2.steamgriddb.com/hero/09539c0273d844728a812cfbf9707789.jpg": "hero-e31582a1946823a29e85.jpg",
-    "https://cdn2.steamgriddb.com/hero/4c27cea8526af8cfee3be5e183ac9605.png": "hero-516576c40561022ab998.png",
-    "https://cdn2.steamgriddb.com/grid/acaca856b38c00847ecc1ca2c02ae4b4.png": "grid-264c42cfd1da17d6dd38.png",
-    "https://cdn2.steamgriddb.com/grid/ceca8747f717a91cfa37fe21817ccc82.png": "grid-3181373a046c19aff21e.png",
-    "https://cdn2.steamgriddb.com/hero/b76db0db88fbf15e6bba96a5a14f4e8e.webp": "hero-e81b1afbf03ca569a6f9.webp",
-    "https://cdn2.steamgriddb.com/hero/d37db81b770e9c7f95621cf281a50deb.webp": "hero-d0851a4f84b48f8e508b.webp",
-    "https://cdn2.steamgriddb.com/grid/f2043fcd80755b0623ead82743abf200.webp": "grid-c921c89db0c9cfe95636.webp",
-    "https://cdn2.steamgriddb.com/hero/8703e28d72f2cf84f82f751ed717200d.webp": "hero-08f7d4a17ae4bc42ee25.webp",
-    "https://cdn2.steamgriddb.com/grid/2cffdc4195ce6adf0a57062e4318662e.webp": "grid-25ce805ba80a3ff37ffb.webp",
-    "https://cdn2.steamgriddb.com/grid/b0a343005ce942a9d7cd851bc53c3152.webp": "grid-3f2505155b54e48d1de5.webp",
     "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/256801252/movie480.mp4": "music-0baf4f8c3ca3cda41fe8.mp4",
     "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/256706951/movie480.mp4": "music-f68c9c4ae95c48251cfe.mp4",
     "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/256679401/movie480.mp4": "music-5fa3282465b2b3b1f9c1.mp4",
-    "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/c7/2e/85/c72e8595-d956-95bb-fc29-2604efa47073/mzaf_17774384661050236022.plus.aac.p.m4a": "music-736b3bb7bd347ff11a24.m4a",
-    "https://cdnt-preview.dzcdn.net/api/1/1/5/b/3/0/5b3a2ec1fe030500399387796633ad09.mp3?hdnea=exp=1796717003~acl=/api/1/1/5/b/3/0/5b3a2ec1fe030500399387796633ad09.mp3*~data=user_id=0,application_id=42~hmac=68c6793971a0af071ad663cbd8143e97a019649712e3d142e95e82156d56221a": "music-890da6ff6a4449a84e6d.mp3"
+    "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/c7/2e/85/c72e8595-d956-95bb-fc29-2604efa47073/mzaf_17774384661050236022.plus.aac.p.m4a": "music-736b3bb7bd347ff11a24.m4a"
   }
 }

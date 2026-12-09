@@ -44,7 +44,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeou
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.12"
+VERSION = "0.7.13"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "custom-launcher")
@@ -8725,8 +8725,16 @@ _JSIOCGBTNMAP = 0x84006A34  # _IOR('j', 0x34, 1024)
 _LIVE_PAD_STATE = {
     "connected": False,
     "id": "Xbox 360 Controller (BuildSlateDE Bridge)",
+    "name": "",
+    "driver": "",
+    "vendor": "",
+    "product": "",
+    "protocol": "standard",
+    "hasSeparatePaddles": False,
+    "paddleSource": "none",
+    "evdevKeycodes": [],
     "axes": [0.0, 0.0, 0.0, 0.0],
-    "buttons": [0.0] * 17,
+    "buttons": [0.0] * 32,
     "suppressed": False,
     "lastEventAt": 0,
 }
@@ -8749,7 +8757,22 @@ _LINUX_BTN_TO_W3C = {
     0x222: 14,  # BTN_DPAD_LEFT
     0x223: 15,  # BTN_DPAD_RIGHT
     0x13C: 16,  # BTN_MODE -> Guide/Home
+    0x224: 17,  # BTN_GRIPL -> L4 Back Paddle
+    0x13F: 17,  # Steam Deck / custom L4 grip alias
+    0x225: 18,  # BTN_GRIPR -> R4 Back Paddle
+    0x226: 19,  # BTN_GRIPL2 -> L5
+    0x227: 20,  # BTN_GRIPR2 -> R5
+    0x132: 21,  # BTN_C
+    0x135: 22,  # BTN_Z
 }
+for _hi in range(16):
+    _LINUX_BTN_TO_W3C[0x2C0 + _hi] = 17 + min(14, _hi)
+
+_EVIOCGID = 0x80084502
+_EVIOCGNAME_128 = 0x80804506
+_EVIOCGBIT_KEY_96 = 0x80604521
+_EVIOCGBIT_ABS_8 = 0x80084523
+_EV_ABS = 0x03
 _UI_SET_EVBIT = 0x40045564
 _UI_SET_KEYBIT = 0x40045565
 _UI_SET_RELBIT = 0x40045566
@@ -8963,10 +8986,21 @@ def _detect_js_device_info(fd):
     try:
         bbuf = bytearray(1024)
         fcntl.ioctl(fd, _JSIOCGBTNMAP, bbuf)
+        raw_codes = []
         for idx in range(64):
             code = struct.unpack_from("<H", bbuf, idx * 2)[0]
-            if code in _LINUX_BTN_TO_W3C:
+            if code == 0:
+                continue
+            raw_codes.append((idx, code))
+        has_happy_1_4 = any(0x2C0 <= c <= 0x2C3 for _, c in raw_codes)
+        for idx, code in raw_codes:
+            if 0x2C4 <= code <= 0x2C7:
+                # xone maps Elite P1-P4 exclusively to BTN_TRIGGER_HAPPY5..8 -> slots 17..20
+                btn_map[idx] = (21 + (code - 0x2C4)) if has_happy_1_4 else (17 + (code - 0x2C4))
+            elif code in _LINUX_BTN_TO_W3C:
                 btn_map[idx] = _LINUX_BTN_TO_W3C[code]
+            elif 0x120 <= code <= 0x12F:
+                btn_map[idx] = code - 0x120
     except OSError:
         pass
     if not btn_map:
@@ -8976,6 +9010,150 @@ def _detect_js_device_info(fd):
             11: 12, 12: 13, 13: 14, 14: 15,
         }
     return dev_name or "Linux Gamepad", btn_map, is_phantom
+
+
+def _sysfs_driver_for_evdev(ev_path):
+    """Best-effort kernel driver name lookup for /dev/input/eventN."""
+    base = os.path.basename(ev_path)
+    for rel in (
+        "/sys/class/input/%s/device/device/driver" % base,
+        "/sys/class/input/%s/device/driver" % base,
+    ):
+        try:
+            if os.path.islink(rel):
+                return os.path.basename(os.readlink(rel))
+        except OSError:
+            pass
+    return ""
+
+
+def _read_evdev_gamepad_meta(fd, ev_path):
+    """Inspect an /dev/input/event* fd; returns metadata dict if it is a gamepad/paddle device, else None."""
+    name = ""
+    try:
+        nbuf = bytearray(128)
+        fcntl.ioctl(fd, _EVIOCGNAME_128, nbuf)
+        name = nbuf.split(b"\x00", 1)[0].decode("utf-8", "replace").strip()
+    except OSError:
+        name = os.path.basename(ev_path)
+    low = name.lower()
+    if any(k in low for k in ("motion sensor", "gyro", "accelerometer", "imu", "touchpad", "buildslatede input bridge", "ydotool")):
+        return None
+    try:
+        kbuf = bytearray(96)
+        fcntl.ioctl(fd, _EVIOCGBIT_KEY_96, kbuf)
+    except OSError:
+        return None
+
+    def _has_bit(code):
+        return bool(kbuf[code // 8] & (1 << (code % 8)))
+
+    # Must have gamepad/joystick/paddle codes (not a plain mouse/keyboard)
+    pad_codes = []
+    for c in range(0x120, 0x140):
+        if _has_bit(c):
+            pad_codes.append(c)
+    for c in range(0x220, 0x228):
+        if _has_bit(c):
+            pad_codes.append(c)
+    for c in range(0x2C0, 0x2D0):
+        if _has_bit(c):
+            pad_codes.append(c)
+    if not pad_codes:
+        return None
+
+    vendor = ""
+    product = ""
+    try:
+        idbuf = bytearray(8)
+        fcntl.ioctl(fd, _EVIOCGID, idbuf)
+        _, v_id, p_id, _ = struct.unpack("<HHHH", idbuf)
+        vendor = "%04x" % v_id
+        product = "%04x" % p_id
+    except OSError:
+        pass
+
+    driver = _sysfs_driver_for_evdev(ev_path)
+    has_happy_1_4 = any(0x2C0 <= c <= 0x2C3 for c in pad_codes)
+    ev_btn_map = {}
+    for c in pad_codes:
+        if 0x2C4 <= c <= 0x2C7:
+            ev_btn_map[c] = (21 + (c - 0x2C4)) if has_happy_1_4 else (17 + (c - 0x2C4))
+        elif c in _LINUX_BTN_TO_W3C:
+            ev_btn_map[c] = _LINUX_BTN_TO_W3C[c]
+        elif 0x120 <= c <= 0x12F:
+            ev_btn_map[c] = c - 0x120
+
+    abs_info = {}
+    try:
+        abuf = bytearray(8)
+        fcntl.ioctl(fd, _EVIOCGBIT_ABS_8, abuf)
+        for ax_code in (0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x10, 0x11):
+            if abuf[ax_code // 8] & (1 << (ax_code % 8)):
+                try:
+                    ib = bytearray(24)
+                    fcntl.ioctl(fd, 0x80184540 + ax_code, ib)
+                    _, mn, mx, _, _, _ = struct.unpack("<iiiiii", ib)
+                    abs_info[ax_code] = (mn, mx)
+                except OSError:
+                    abs_info[ax_code] = (-32767, 32767)
+    except OSError:
+        pass
+
+    return {
+        "path": ev_path,
+        "name": name or "Linux Evdev Gamepad",
+        "vendor": vendor,
+        "product": product,
+        "driver": driver,
+        "codes": pad_codes,
+        "bmap": ev_btn_map,
+        "abs": abs_info,
+    }
+
+
+def _collect_gamepad_diagnostics():
+    """Return kernel driver, protocol, xone availability, and paddle diagnostics."""
+    xone_loaded = os.path.isdir("/sys/module/xone") or os.path.isdir("/sys/module/xone_gip")
+    xpad_loaded = os.path.isdir("/sys/module/xpad")
+    devices = []
+    for ev_path in sorted(glob.glob("/dev/input/event*"))[:24]:
+        fd = None
+        try:
+            fd = os.open(ev_path, os.O_RDONLY | os.O_NONBLOCK)
+            meta = _read_evdev_gamepad_meta(fd, ev_path)
+            if meta:
+                codes = meta.get("codes") or []
+                drv = meta.get("driver") or ""
+                has_paddles = any((c == 0x13F or 0x224 <= c <= 0x227 or 0x2C0 <= c <= 0x2CF or c in (0x132, 0x135)) for c in codes)
+                proto = "dinput"
+                if "xone" in drv or "xpadneo" in drv:
+                    proto = "xone-gip"
+                elif drv == "xpad" or "xbox 360" in meta["name"].lower():
+                    proto = "xinput-360"
+                devices.append({
+                    "path": ev_path,
+                    "name": meta["name"],
+                    "vendor": meta["vendor"],
+                    "product": meta["product"],
+                    "driver": drv or "hid",
+                    "protocol": proto,
+                    "hasSeparatePaddles": has_paddles or ("xone" in drv),
+                    "keycodeCount": len(codes),
+                })
+        except OSError:
+            pass
+        finally:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+    return {
+        "xoneLoaded": xone_loaded,
+        "xpadLoaded": xpad_loaded,
+        "devices": devices,
+    }
 
 
 def _detect_js_axis_map(fd):
@@ -11190,11 +11368,15 @@ def _js_select_exit_watcher():
     REPEAT_RATE_S = 0.09
     CURSOR_TICK_S = 0.016
 
-    fds = {}       # fd -> path
-    dev_meta = {}  # fd -> {"name": str, "bmap": dict, "phantom": bool}
-    ax_maps = {}   # fd -> {axis_idx: role}
-    ax_vals = {}   # fd -> {role: raw_int}
-    btn_vals = {}  # fd -> {w3c_idx: float}
+    fds = {}       # js_fd -> path
+    ev_fds = {}    # ev_fd -> path
+    ev_meta = {}   # ev_fd -> metadata from _read_evdev_gamepad_meta
+    ev_btns = {}   # ev_fd -> {slot: float}
+    ev_axes = {}   # ev_fd -> {role: raw_int}
+    dev_meta = {}  # js_fd -> {"name": str, "bmap": dict, "phantom": bool}
+    ax_maps = {}   # js_fd -> {axis_idx: role}
+    ax_vals = {}   # js_fd -> {role: raw_int}
+    btn_vals = {}  # js_fd -> {w3c_idx: float}
     held = {}      # (fd, btn) -> press_start_monotonic
     bp_btns_down = set()
     bp_mouse_active = False
@@ -11216,18 +11398,68 @@ def _js_select_exit_watcher():
 
     def _sync_live_pad_state(mouse_active_now):
         non_phantom = [f for f, m in dev_meta.items() if not m.get("phantom")]
-        if not non_phantom:
+        ev_list = list(ev_meta.keys())
+        if not non_phantom and not ev_list:
             with _active_lock:
                 _LIVE_PAD_STATE["connected"] = False
+                _LIVE_PAD_STATE["hasSeparatePaddles"] = False
+                _LIVE_PAD_STATE["paddleSource"] = "none"
                 _LIVE_PAD_STATE["suppressed"] = bool(mouse_active_now)
             return
-        # Aggregate primary physical joystick state in standard W3C 17-button + 4-axis format
-        out_btns = [0.0] * 17
+        # Aggregate physical js* + evdev state in 32-button + 4-axis format so back paddles B17..B31 are preserved
+        out_btns = [0.0] * 32
         out_axes = [0.0, 0.0, 0.0, 0.0]
-        primary_name = dev_meta[non_phantom[0]].get("name") or "Xbox 360 Controller (BuildSlateDE Bridge)"
+        primary_name = (
+            (dev_meta[non_phantom[0]].get("name") if non_phantom else "")
+            or (ev_meta[ev_list[0]].get("name") if ev_list else "")
+            or "Xbox 360 Controller (BuildSlateDE Bridge)"
+        )
+        primary_driver = ""
+        primary_vendor = ""
+        primary_product = ""
+        all_codes = []
+        for ef in ev_list:
+            em = ev_meta.get(ef, {})
+            if not primary_driver and em.get("driver"):
+                primary_driver = em.get("driver") or ""
+                primary_vendor = em.get("vendor") or ""
+                primary_product = em.get("product") or ""
+            for c in (em.get("codes") or []):
+                if c not in all_codes:
+                    all_codes.append(c)
+            ebv = ev_btns.get(ef, {})
+            for bi in range(32):
+                val = float(ebv.get(bi, 0.0))
+                if val > out_btns[bi]:
+                    out_btns[bi] = val
+            # Only fill axes from evdev if no js* device is providing them
+            if not non_phantom:
+                eav = ev_axes.get(ef, {})
+                for ai, role in enumerate(("lx", "ly", "rx", "ry")):
+                    norm = max(-1.0, min(1.0, float(eav.get(role, 0)) / 32767.0))
+                    if abs(norm) < 0.05:
+                        norm = 0.0
+                    if abs(norm) > abs(out_axes[ai]):
+                        out_axes[ai] = norm
+                lt_n = max(0.0, min(1.0, (float(eav.get("lt", -32767)) + 32767.0) / 65534.0))
+                rt_n = max(0.0, min(1.0, (float(eav.get("rt", -32767)) + 32767.0) / 65534.0))
+                if lt_n > out_btns[6]:
+                    out_btns[6] = lt_n if lt_n > 0.03 else 0.0
+                if rt_n > out_btns[7]:
+                    out_btns[7] = rt_n if rt_n > 0.03 else 0.0
+                hx = eav.get("hatx", 0)
+                hy = eav.get("haty", 0)
+                if hy < -16000:
+                    out_btns[12] = 1.0
+                elif hy > 16000:
+                    out_btns[13] = 1.0
+                if hx < -16000:
+                    out_btns[14] = 1.0
+                elif hx > 16000:
+                    out_btns[15] = 1.0
         for f in non_phantom:
             bv = btn_vals.get(f, {})
-            for bi in range(17):
+            for bi in range(32):
                 val = float(bv.get(bi, 0.0))
                 if val > out_btns[bi]:
                     out_btns[bi] = val
@@ -11255,9 +11487,34 @@ def _js_select_exit_watcher():
                 out_btns[14] = 1.0
             elif hx > 16000:
                 out_btns[15] = 1.0
+
+        has_paddle_code = any((c == 0x13F or 0x224 <= c <= 0x227 or 0x2C0 <= c <= 0x2CF or c in (0x132, 0x135)) for c in all_codes)
+        drv_low = primary_driver.lower()
+        name_low = primary_name.lower()
+        if "xone" in drv_low or "xpadneo" in drv_low:
+            proto = "xone-gip"
+            paddle_src = "xone-gip"
+            has_sep = True
+        elif drv_low == "xpad" or "xbox 360" in name_low:
+            proto = "xinput-360"
+            paddle_src = "dinput-evdev" if has_paddle_code else "none"
+            has_sep = has_paddle_code
+        else:
+            proto = "dinput"
+            paddle_src = "dinput-evdev" if (has_paddle_code or any(out_btns[17:])) else "none"
+            has_sep = has_paddle_code or any(out_btns[17:])
+
         with _active_lock:
             _LIVE_PAD_STATE["connected"] = True
             _LIVE_PAD_STATE["id"] = primary_name
+            _LIVE_PAD_STATE["name"] = primary_name
+            _LIVE_PAD_STATE["driver"] = primary_driver
+            _LIVE_PAD_STATE["vendor"] = primary_vendor
+            _LIVE_PAD_STATE["product"] = primary_product
+            _LIVE_PAD_STATE["protocol"] = proto
+            _LIVE_PAD_STATE["hasSeparatePaddles"] = bool(has_sep)
+            _LIVE_PAD_STATE["paddleSource"] = paddle_src
+            _LIVE_PAD_STATE["evdevKeycodes"] = all_codes[:48]
             _LIVE_PAD_STATE["axes"] = out_axes
             _LIVE_PAD_STATE["buttons"] = out_btns
             _LIVE_PAD_STATE["suppressed"] = bool(mouse_active_now)
@@ -11306,9 +11563,31 @@ def _js_select_exit_watcher():
                         btn_vals[fd] = {}
                     except OSError:
                         pass
+                existing_ev = set(ev_fds.values())
+                for evp in sorted(glob.glob("/dev/input/event*"))[:24]:
+                    if evp in existing_ev:
+                        continue
+                    fd = None
+                    try:
+                        fd = os.open(evp, os.O_RDONLY | os.O_NONBLOCK)
+                        meta = _read_evdev_gamepad_meta(fd, evp)
+                        if meta:
+                            ev_fds[fd] = evp
+                            ev_meta[fd] = meta
+                            ev_btns[fd] = {}
+                            ev_axes[fd] = {}
+                        else:
+                            os.close(fd)
+                    except OSError:
+                        if fd is not None:
+                            try:
+                                os.close(fd)
+                            except OSError:
+                                pass
                 _sync_live_pad_state(bp_mouse_active)
 
-            if not fds:
+            all_watch_fds = list(fds.keys()) + list(ev_fds.keys())
+            if not all_watch_fds:
                 _sync_live_pad_state(bp_mouse_active)
                 if not bridge_keys_active and not bp_mouse_active:
                     bridge.close()
@@ -11316,9 +11595,13 @@ def _js_select_exit_watcher():
                 continue
 
             try:
-                readable, _, _ = select.select(list(fds.keys()), [], [], CURSOR_TICK_S if (bridge_keys_active or bp_mouse_active) else 0.08)
+                readable, _, _ = select.select(all_watch_fds, [], [], CURSOR_TICK_S if (bridge_keys_active or bp_mouse_active) else 0.08)
             except (OSError, ValueError):
                 _close_js_fds(fds)
+                _close_js_fds(ev_fds)
+                ev_meta.clear()
+                ev_btns.clear()
+                ev_axes.clear()
                 dev_meta.clear()
                 ax_maps.clear()
                 ax_vals.clear()
@@ -11331,6 +11614,65 @@ def _js_select_exit_watcher():
 
             now = time.monotonic()
             for fd in readable:
+                if fd in ev_fds:
+                    em = ev_meta.get(fd, {})
+                    ebmap = em.get("bmap", {})
+                    abs_meta = em.get("abs", {})
+                    ebvals = ev_btns.setdefault(fd, {})
+                    eavals = ev_axes.setdefault(fd, {})
+                    while True:
+                        try:
+                            chunk = os.read(fd, _INPUT_EVENT.size)
+                        except BlockingIOError:
+                            break
+                        except OSError:
+                            try:
+                                os.close(fd)
+                            except OSError:
+                                pass
+                            ev_fds.pop(fd, None)
+                            ev_meta.pop(fd, None)
+                            ev_btns.pop(fd, None)
+                            ev_axes.pop(fd, None)
+                            for k in [k for k in bp_btns_down if k[0] == fd]:
+                                bp_btns_down.discard(k)
+                            break
+                        if not chunk or len(chunk) < _INPUT_EVENT.size:
+                            break
+                        _, _, ev_t, ev_c, ev_v = _INPUT_EVENT.unpack(chunk)
+                        if ev_t == _EV_KEY:
+                            slot = ebmap.get(ev_c)
+                            if slot is not None and 0 <= slot < 32:
+                                ebvals[slot] = 1.0 if ev_v else 0.0
+                                last_pad_event_ms = int(time.time() * 1000)
+                                if slot in action_btns.get("backPaddles", {17, 18}):
+                                    bkey = (fd, slot)
+                                    if ev_v:
+                                        bp_btns_down.add(bkey)
+                                        if bp_mode == "toggle":
+                                            bp_mouse_active = not bp_mouse_active
+                                            manual_mouse = bp_mouse_active
+                                            with _active_lock:
+                                                _MOUSE_MODE_ACTIVE = bp_mouse_active
+                                                _MOUSE_MODE_FORCE_SEQ += 1
+                                                last_force_seq = _MOUSE_MODE_FORCE_SEQ
+                                    else:
+                                        bp_btns_down.discard(bkey)
+                        elif ev_t == _EV_ABS:
+                            role_map = {0x00: "lx", 0x01: "ly", 0x03: "rx", 0x04: "ry", 0x02: "lt", 0x05: "rt", 0x10: "hatx", 0x11: "haty"}
+                            role = role_map.get(ev_c)
+                            if role:
+                                mn, mx = abs_meta.get(ev_c, (-32767, 32767))
+                                span = max(1, mx - mn)
+                                if role in ("hatx", "haty"):
+                                    eavals[role] = -32767 if ev_v < 0 else (32767 if ev_v > 0 else 0)
+                                else:
+                                    norm_i = int(round((((ev_v - mn) / float(span)) * 2.0 - 1.0) * 32767.0))
+                                    eavals[role] = max(-32767, min(32767, norm_i))
+                                if abs(ev_v) > 2:
+                                    last_pad_event_ms = int(time.time() * 1000)
+                    continue
+
                 amap = ax_maps.get(fd, {})
                 avals = ax_vals.setdefault(fd, {})
                 bvals = btn_vals.setdefault(fd, {})
@@ -11367,7 +11709,7 @@ def _js_select_exit_watcher():
 
                     if ev_type == 1:
                         w3c_idx = bmap.get(number, number) if not is_ph else number
-                        if not is_ph and 0 <= w3c_idx < 17:
+                        if not is_ph and 0 <= w3c_idx < 32:
                             bvals[w3c_idx] = 1.0 if value else 0.0
                         btn_candidates = {number} if is_ph else {number, w3c_idx}
                         if (btn_candidates & action_btns.get("guideIndices", {10, 12, 16})) and not is_init and value:
@@ -11567,6 +11909,7 @@ def _js_select_exit_watcher():
     finally:
         bridge.close()
         _close_js_fds(fds)
+        _close_js_fds(ev_fds)
 
 
 def _start_select_exit_watcher():
@@ -12145,8 +12488,10 @@ class Handler(BaseHTTPRequestHandler):
             with _active_lock:
                 snap = dict(_LIVE_PAD_STATE)
                 snap["axes"] = list(snap.get("axes") or [0.0, 0.0, 0.0, 0.0])
-                snap["buttons"] = list(snap.get("buttons") or [0.0] * 17)
+                snap["buttons"] = list(snap.get("buttons") or [0.0] * 32)
             return self._json(200, {"ok": True, **snap})
+        if path == "/api/gamepad/diagnostics":
+            return self._json(200, {"ok": True, **_collect_gamepad_diagnostics()})
         if path == "/api/storefronts/oauth/status":
             with _active_lock:
                 ost = dict(_OAUTH_STATE)

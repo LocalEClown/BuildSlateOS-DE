@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.12 application runtime */
+/* Main BuildSlateDE v0.7.13 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
 
@@ -6873,7 +6873,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.12";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.13";
     return {
       mode: "check",
       label: "System Update",
@@ -6992,6 +6992,23 @@
         window.ControllerTester.open({
           getUi: () => ui,
           onSave: () => scheduleSave(),
+          onClose: () => {
+            if (zone === "settings") renderActiveSettings();
+          },
+        });
+      },
+    },
+    {
+      group: "controls",
+      label: "Auto-Map Controller (Guided Wizard)",
+      desc: "Step-by-step calibration for DInput, 3rd-party controllers, triggers, D-Pad & L4/R4 back paddles",
+      action: true,
+      getActionLabel: () => "Auto-Map",
+      run: () => {
+        window.ControllerTester.open({
+          getUi: () => ui,
+          onSave: () => scheduleSave(),
+          startWizard: true,
           onClose: () => {
             if (zone === "settings") renderActiveSettings();
           },
@@ -7840,12 +7857,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.12"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.12"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.13"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.13"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.12";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.13";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -7860,7 +7877,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.12"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.13"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -8283,7 +8300,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.12");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.13");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -9281,6 +9298,11 @@
     }
     for (let i = 0; i < axes.length; i++) {
       const v = axes[i];
+      if (i === 8 || i === 9) {
+        // If hat returns to center (0 or >1.05 Chromium null), update baseline away from +/-1.0
+        if (Math.abs(v) <= 0.02 || Math.abs(v) > 1.05) base[i] = v;
+        continue;
+      }
       if (v <= -0.65 && base[i] > -0.65) base[i] = v;
       else if (v >= 0.65 && base[i] < 0.65 && base[i] > 0.15) base[i] = v;
       else if (i < 2 && Math.abs(v) < 0.2 && Math.abs(base[i]) > 0.65) base[i] = 0;
@@ -13397,10 +13419,13 @@
   let menuBHoldStartedAt = 0;
   let menuBHoldFired = false;
 
-  function decodeHatSwitchAxes9(hat) {
+  function decodeHatSwitchAxes9(hat, restVal) {
     const out = [];
     if (typeof hat !== "number" || !Number.isFinite(hat)) return out;
     if (Math.abs(hat) > 1.05 || Math.abs(hat) <= 0.02) return out;
+    if (typeof restVal === "number" && Number.isFinite(restVal) && Math.abs(restVal) >= 0.92 && Math.abs(restVal) <= 1.05 && Math.abs(hat - restVal) <= 0.14) {
+      return out;
+    }
     const near = (target) => Math.abs(hat - target) <= 0.16;
     if (near(-1.0) || near(-0.714) || near(1.0)) out.push("up");
     if (near(-0.714) || near(-0.428) || near(-0.142)) out.push("right");
@@ -13421,6 +13446,108 @@
     }
     return out;
   }
+
+  let backendPadCache = null;
+  let backendPadLastFetchAt = 0;
+  let backendPadFetchInFlight = false;
+
+  function maybeRefreshBackendPadState(nowMs, forceFast = false) {
+    if (backendPadFetchInFlight) return;
+    const testerActive = Boolean(window.ControllerTester && window.ControllerTester.isOpen());
+    const padConnected = Boolean(backendPadCache && backendPadCache.connected);
+    const interval = (testerActive || forceFast || padConnected) ? 38 : 1800;
+    if (nowMs - backendPadLastFetchAt < interval) return;
+    backendPadLastFetchAt = nowMs;
+    backendPadFetchInFlight = true;
+    fetch("/api/gamepad-state")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && data.ok) {
+          backendPadCache = data;
+          if (data.connected && currentInputPollMode !== "raf") {
+            const hasExt = Array.isArray(data.buttons) && data.buttons.some((v, idx) => idx >= 0 && v > 0.28);
+            if (hasExt) wakeInputLoop("backend-evdev");
+          }
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        backendPadFetchInFlight = false;
+      });
+  }
+
+  function buildMergedGamepadWrapper(rawPad, backend) {
+    const rawBtns = Array.from(rawPad.buttons || [], (b) => ({
+      pressed: Boolean(b && b.pressed),
+      value: b && typeof b.value === "number" ? b.value : (b && b.pressed ? 1 : 0),
+    }));
+    const backBtns = backend && backend.connected && Array.isArray(backend.buttons) ? backend.buttons : [];
+    const totalBtns = Math.max(rawBtns.length, backBtns.length);
+    const mergedBtns = new Array(totalBtns);
+    for (let i = 0; i < totalBtns; i++) {
+      const rb = rawBtns[i];
+      const bv = typeof backBtns[i] === "number" ? backBtns[i] : 0;
+      const rv = rb ? rb.value : 0;
+      const pressed = Boolean((rb && rb.pressed) || rv > 0.28 || bv > 0.28);
+      mergedBtns[i] = {
+        pressed,
+        value: Math.max(rv, bv),
+      };
+    }
+    return {
+      index: rawPad.index,
+      id: rawPad.id || (backend && (backend.id || backend.name)) || "Gamepad",
+      mapping: rawPad.mapping || "",
+      connected: true,
+      axes: Array.from(rawPad.axes || []),
+      buttons: mergedBtns,
+      _driver: backend && backend.driver ? backend.driver : "",
+      _vendor: backend && backend.vendor ? backend.vendor : "",
+      _product: backend && backend.product ? backend.product : "",
+      _protocol: backend && backend.protocol ? backend.protocol : "",
+      _hasSeparatePaddles: Boolean(backend && backend.hasSeparatePaddles),
+      _paddleSource: backend && backend.paddleSource ? backend.paddleSource : "none",
+      _evdevKeycodes: backend && Array.isArray(backend.evdevKeycodes) ? backend.evdevKeycodes : [],
+    };
+  }
+
+  function getMergedConnectedPads(nowMs = performance.now()) {
+    maybeRefreshBackendPadState(nowMs);
+    const rawList = navigator.getGamepads ? navigator.getGamepads() : [];
+    const out = [];
+    for (let i = 0; i < rawList.length; i++) {
+      const p = rawList[i];
+      if (!p) continue;
+      if (out.length === 0 && backendPadCache && backendPadCache.connected) {
+        out.push(buildMergedGamepadWrapper(p, backendPadCache));
+      } else {
+        out.push(p);
+      }
+    }
+    if (out.length === 0 && backendPadCache && backendPadCache.connected) {
+      const backBtns = Array.isArray(backendPadCache.buttons) ? backendPadCache.buttons : [];
+      out.push({
+        index: 0,
+        id: backendPadCache.id || backendPadCache.name || "Linux Evdev Controller",
+        mapping: "",
+        connected: true,
+        axes: Array.isArray(backendPadCache.axes) ? backendPadCache.axes.slice() : [0, 0, 0, 0],
+        buttons: backBtns.map((v) => ({ pressed: v > 0.28, value: typeof v === "number" ? v : 0 })),
+        _evdevOnly: true,
+        _driver: backendPadCache.driver || "",
+        _vendor: backendPadCache.vendor || "",
+        _product: backendPadCache.product || "",
+        _protocol: backendPadCache.protocol || "dinput",
+        _hasSeparatePaddles: Boolean(backendPadCache.hasSeparatePaddles),
+        _paddleSource: backendPadCache.paddleSource || "none",
+        _evdevKeycodes: Array.isArray(backendPadCache.evdevKeycodes) ? backendPadCache.evdevKeycodes : [],
+      });
+    }
+    return out;
+  }
+
+  window.getBuildSlateGamepads = () => getMergedConnectedPads(performance.now());
+  window.decodeHatSwitchWithRest = decodeHatSwitchAxes9;
 
   function isBindingPressed(pad, spec) {
     if (!pad || spec === undefined || spec === null) return false;
@@ -13445,18 +13572,18 @@
       if (hm) {
         const ax = Number(hm[1]);
         const dir = hm[2];
-        if (ax === 8 || ax === 9) return decodeHatSwitchAxes9(pad.axes[ax]).includes(dir);
+        if (ax === 8 || ax === 9) {
+          const base = getPadAxisBaseline(pad);
+          return decodeHatSwitchAxes9(pad.axes[ax], base[ax]).includes(dir);
+        }
       }
     }
     return false;
   }
 
   function getFirstActivePad() {
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    for (const p of pads) {
-      if (p) return p;
-    }
-    return null;
+    const pads = getMergedConnectedPads(performance.now());
+    return pads[0] || null;
   }
 
   function resolveEffectiveMapForPad(pad, gpCfg) {
@@ -14087,8 +14214,8 @@
     const dtMs = lastPadPollAt > 0 ? Math.min(64, Math.max(4, now - lastPadPollAt)) : 16;
     lastPadPollAt = now;
 
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    const connected = Array.from(pads).filter(Boolean).length;
+    const pads = getMergedConnectedPads(now);
+    const connected = pads.length;
     if (connected !== gamepadCount) {
       gamepadCount = connected;
       renderStatusIcons();
@@ -14332,13 +14459,13 @@
             const hasExplicitAxisDpad = ["dpadUp", "dpadDown", "dpadLeft", "dpadRight"].some((k) => typeof gmap[k] === "string");
             if (!hasExplicitAxisDpad) {
               if (p.axes.length >= 10) {
-                for (const dir of decodeHatSwitchAxes9(p.axes[9])) {
+                for (const dir of decodeHatSwitchAxes9(p.axes[9], padBase[9])) {
                   rawDown.add(dir);
                   discreteDirDown.add(dir);
                   anyPadDown = true;
                 }
               } else if (p.axes.length === 9) {
-                for (const dir of decodeHatSwitchAxes9(p.axes[8])) {
+                for (const dir of decodeHatSwitchAxes9(p.axes[8], padBase[8])) {
                   rawDown.add(dir);
                   discreteDirDown.add(dir);
                   anyPadDown = true;
@@ -14603,13 +14730,13 @@
   }
 
   window.addEventListener("gamepadconnected", () => {
-    gamepadCount = Array.from(navigator.getGamepads ? navigator.getGamepads() : []).filter(Boolean).length;
+    gamepadCount = getMergedConnectedPads(performance.now()).length;
     renderStatusIcons();
     toast("Controller connected");
     wakeInputLoop("gamepadconnected");
   });
   window.addEventListener("gamepaddisconnected", () => {
-    gamepadCount = Array.from(navigator.getGamepads ? navigator.getGamepads() : []).filter(Boolean).length;
+    gamepadCount = getMergedConnectedPads(performance.now()).length;
     renderStatusIcons();
     wakeInputLoop("gamepaddisconnected");
   });
